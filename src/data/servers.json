@@ -1,0 +1,257 @@
+{
+  "servers": {
+    "LIB-WEB-01": {
+      "id": "LIB-WEB-01",
+      "hostname": "LIB-WEB-01",
+      "alias": "lib-web-01.wcpl.local",
+      "os": "Debian GNU/Linux 5.0 (lenny)",
+      "kernel": "Linux LIB-WEB-01 2.6.26-2-686 #1 SMP Wed Nov 4 20:45:37 UTC 2009 i686 GNU/Linux",
+      "arch": "i686",
+      "lastMaintenance": "2009-11-17",
+      "motd": [
+        "E-CORP HOSTING SERVICES",
+        "WASHINGTON COUNTY LIBRARY",
+        "",
+        "Server: LIB-WEB-01",
+        "OS: Debian GNU/Linux",
+        "Access: library-admin",
+        "",
+        "Last maintenance: 2009-11-17"
+      ],
+      "interfaces": [
+        {
+          "name": "lo",
+          "ip": "127.0.0.1",
+          "cidr": 8,
+          "mac": "00:00:00:00:00:00",
+          "state": "UP"
+        },
+        {
+          "name": "eth0",
+          "ip": "10.12.4.18",
+          "cidr": 24,
+          "mac": "00:1a:4b:8c:19:02",
+          "state": "UP"
+        },
+        {
+          "name": "tun0",
+          "ip": "10.30.0.18",
+          "cidr": 16,
+          "mac": "00:ff:30:14:00:18",
+          "state": "UP"
+        }
+      ],
+      "routes": [
+        {
+          "destination": "default",
+          "gateway": "10.12.4.1",
+          "iface": "eth0",
+          "metric": 0
+        },
+        {
+          "destination": "10.12.4.0/24",
+          "gateway": "0.0.0.0",
+          "iface": "eth0",
+          "metric": 0
+        },
+        {
+          "destination": "10.30.0.0/16",
+          "gateway": "10.30.0.1",
+          "iface": "tun0",
+          "metric": 10
+        }
+      ],
+      "tracerouteHops": {
+        "10.30.14.30": [
+          "1  10.30.0.1 (ecorp-gw-wcpl.internal)  1.412 ms  1.289 ms  1.194 ms",
+          "2  10.30.4.254 (ecorp-core-east02.internal)  4.881 ms  4.720 ms  4.695 ms",
+          "3  10.30.14.30 (BKUW300PS345672)  6.104 ms  5.982 ms  6.011 ms"
+        ],
+        "BKUW300PS345672": [
+          "1  10.30.0.1 (ecorp-gw-wcpl.internal)  1.412 ms  1.289 ms  1.194 ms",
+          "2  10.30.4.254 (ecorp-core-east02.internal)  4.881 ms  4.720 ms  4.695 ms",
+          "3  10.30.14.30 (BKUW300PS345672)  6.104 ms  5.982 ms  6.011 ms"
+        ],
+        "cs30.ecorp.internal": [
+          "1  10.30.0.1 (ecorp-gw-wcpl.internal)  1.412 ms  1.289 ms  1.194 ms",
+          "2  10.30.4.254 (ecorp-core-east02.internal)  4.881 ms  4.720 ms  4.695 ms",
+          "3  10.30.14.30 (BKUW300PS345672)  6.104 ms  5.982 ms  6.011 ms"
+        ],
+        "cs30": [
+          "1  10.30.0.1 (ecorp-gw-wcpl.internal)  1.412 ms  1.289 ms  1.194 ms",
+          "2  10.30.4.254 (ecorp-core-east02.internal)  4.881 ms  4.720 ms  4.695 ms",
+          "3  10.30.14.30 (BKUW300PS345672)  6.104 ms  5.982 ms  6.011 ms"
+        ]
+      },
+      "users": {
+        "library-admin": {
+          "username": "library-admin",
+          "password": "wcpl-legacy",
+          "uid": 1000,
+          "homeDir": "/home/library-admin",
+          "canSudo": true,
+          "promptSymbol": "$"
+        },
+        "gspvk": {
+          "username": "gspvk",
+          "password": "",
+          "uid": 1001,
+          "homeDir": "/home/gspvk",
+          "canSudo": false,
+          "promptSymbol": "$"
+        },
+        "root": {
+          "username": "root",
+          "password": "ecorp-root-lib01",
+          "uid": 0,
+          "homeDir": "/root",
+          "canSudo": true,
+          "promptSymbol": "#"
+        }
+      },
+      "allowLocalKeysFrom": [],
+      "hardware": {
+        "hostModel": "Dell PowerEdge 1950 (WCPL Rack #2)",
+        "kernelRelease": "2.6.26-2-686",
+        "shell": "bash 3.2.39",
+        "terminal": "xterm-256color",
+        "cpu": "Intel Xeon E5420 (2) @ 2.50GHz",
+        "memoryTotalMiB": 1024,
+        "memoryUsedMiB": 418,
+        "diskDevice": "/dev/sda1",
+        "diskTotalGiB": 20.0,
+        "diskUsedGiB": 6.4,
+        "uptimeText": "14 days, 6 hours, 22 mins",
+        "uptimeMinutes": 20542,
+        "loadAverage": ["0.04", "0.08", "0.05"],
+        "accentColor": "cyan",
+        "asciiArt": [
+          "       _,met$$$$$gg.          ",
+          "    ,g$$$$$$$$$$$$$$$P.       ",
+          "  ,g$$P\"     \"\"\"Y$$.\".        ",
+          " ,$$P'              `$$$.     ",
+          "',$$P       ,ggs.     `$$b:   ",
+          "`d$$'     ,$P\"'   .    $$$    ",
+          " $$P      d$'     ,    $$P    ",
+          " $$:      $$.   -    ,d$$'    ",
+          " $$;      Y$b._   _,d$P'      ",
+          " Y$$.    `.`\"Y$$$$P\"'         ",
+          " `$$b      \"-.__              ",
+          "  `Y$$                        ",
+          "   `Y$$.                      ",
+          "     `$$b.                    "
+        ]
+      }
+    },
+    "BKUW300PS345672": {
+      "id": "BKUW300PS345672",
+      "hostname": "BKUW300PS345672",
+      "alias": "cs30.ecorp.internal",
+      "os": "Debian GNU/Linux 8.2 (jessie)",
+      "kernel": "Linux BKUW300PS345672 4.1.0-2-amd64 #1 SMP Debian 4.1.6-1 (2015-08-23) x86_64 GNU/Linux",
+      "arch": "x86_64",
+      "lastMaintenance": "2015-11-17",
+      "motd": [
+        "****************************************************************",
+        "  E-CORP INTERNAL INFRASTRUCTURE // NODE: BKUW300PS345672 (CS30)",
+        "  AUTHORIZED MAINTENANCE PERSONNEL ONLY.",
+        "  ALL SESSIONS LOGGED TO CENTRAL AUDIT.",
+        "****************************************************************"
+      ],
+      "interfaces": [
+        {
+          "name": "lo",
+          "ip": "127.0.0.1",
+          "cidr": 8,
+          "mac": "00:00:00:00:00:00",
+          "state": "UP"
+        },
+        {
+          "name": "eth0",
+          "ip": "10.30.14.30",
+          "cidr": 24,
+          "mac": "00:21:5e:44:cc:30",
+          "state": "UP"
+        }
+      ],
+      "routes": [
+        {
+          "destination": "default",
+          "gateway": "10.30.14.1",
+          "iface": "eth0",
+          "metric": 0
+        },
+        {
+          "destination": "10.30.14.0/24",
+          "gateway": "0.0.0.0",
+          "iface": "eth0",
+          "metric": 0
+        },
+        {
+          "destination": "10.30.0.0/16",
+          "gateway": "10.30.14.1",
+          "iface": "eth0",
+          "metric": 5
+        }
+      ],
+      "tracerouteHops": {
+        "10.12.4.18": [
+          "1  10.30.14.1 (ecorp-core-cs30.internal)  0.842 ms  0.810 ms  0.799 ms",
+          "2  10.30.0.18 (lib-web-01-tun.wcpl)  5.910 ms  5.844 ms  5.901 ms"
+        ]
+      },
+      "users": {
+        "e_maint": {
+          "username": "e_maint",
+          "password": "ecorp#2015!cs30",
+          "uid": 1002,
+          "homeDir": "/home/e_maint",
+          "canSudo": true,
+          "promptSymbol": "$"
+        },
+        "root": {
+          "username": "root",
+          "password": "cs30-root-override",
+          "uid": 0,
+          "homeDir": "/root",
+          "canSudo": true,
+          "promptSymbol": "#"
+        }
+      },
+      "allowLocalKeysFrom": [],
+      "hardware": {
+        "hostModel": "E-CORP CS30 Node — Dell PowerEdge R730xd",
+        "kernelRelease": "4.1.0-2-amd64",
+        "shell": "bash 4.3.30",
+        "terminal": "xterm-256color",
+        "cpu": "2× Intel Xeon E5-2699 v3 (36 cores / 72 threads) @ 2.30GHz",
+        "cpuCores": 36,
+        "cpuThreads": 72,
+        "memoryTotalMiB": 524288,
+        "memoryUsedMiB": 128864,
+        "diskDevice": "/dev/nvme0n1",
+        "diskTotalGiB": 7680.0,
+        "diskUsedGiB": 2304.0,
+        "uptimeText": "127 days, 6 hours, 42 mins",
+        "uptimeMinutes": 183282,
+        "loadAverage": ["0.42", "0.37", "0.31"],
+        "accentColor": "red",
+        "asciiArt": [
+          "       ████████████████████   ",
+          "       ████████████████████   ",
+          "      █████                   ",
+          "      █████                   ",
+          "     ████████████████████     ",
+          "     ████████████████████     ",
+          "    █████                     ",
+          "    █████                     ",
+          "   █████                      ",
+          "   ████████████████████       ",
+          "  ████████████████████        ",
+          "    E - C O R P  //  CS30     ",
+          "         [ EVIL CORP ]        "
+        ]
+      }
+    }
+  }
+}

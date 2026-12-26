@@ -1,0 +1,590 @@
+{
+  "filesystems": {
+    "LIB-WEB-01": {
+      "name": "/",
+      "type": "dir",
+      "owner": "root",
+      "group": "root",
+      "mode": 493,
+      "modifiedAt": "2009-11-17 02:15",
+      "children": {
+        "home": {
+          "name": "home",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 493,
+          "modifiedAt": "2009-11-17 02:15",
+          "children": {
+            "library-admin": {
+              "name": "library-admin",
+              "type": "dir",
+              "owner": "library-admin",
+              "group": "library-admin",
+              "mode": 493,
+              "modifiedAt": "2009-11-17 09:14",
+              "children": {
+                "README_MAINT.txt": {
+                  "name": "README_MAINT.txt",
+                  "type": "file",
+                  "owner": "library-admin",
+                  "group": "library-admin",
+                  "mode": 420,
+                  "modifiedAt": "2009-11-17 02:20",
+                  "content": "WASHINGTON COUNTY PUBLIC LIBRARY — HOSTING HANDOFF NOTE\nDate: 2009-11-17\nTechnician: G. Moss (E-CORP Enterprise Solutions)\n\n1. Public portal and catalog services migrated onto LIB-WEB-01.\n2. Nightly backup tunnel configured over tun0 to E-CORP storage cluster.\n   See /opt/library/backup.conf and /etc/hosts for internal destination.\n3. Remote relay credentials were restricted (chmod 000) after sync test.\n   Do not reuse local library keys for internal E-CORP nodes.\n4. Review /var/log/auth.log if any unscheduled tunnel activity occurs.\n"
+                },
+                ".bash_history": {
+                  "name": ".bash_history",
+                  "type": "file",
+                  "owner": "library-admin",
+                  "group": "library-admin",
+                  "mode": 384,
+                  "modifiedAt": "2009-11-17 02:22",
+                  "content": "uname -a\nip addr\nip route\ncat /etc/hosts\nls -la /opt/library/\nchmod 000 /opt/library/ecorp_relay.cred\ntail -n 20 /var/log/auth.log\ntail -n 40 /var/log/wcpl-sync.log\nexit\n"
+                }
+              }
+            },
+            "gspvk": {
+              "name": "gspvk",
+              "type": "dir",
+              "owner": "gspvk",
+              "group": "gspvk",
+              "mode": 448,
+              "modifiedAt": "2009-11-17 02:24",
+              "children": {
+                "wtf.txt": {
+                  "name": "wtf.txt",
+                  "type": "file",
+                  "owner": "gspvk",
+                  "group": "gspvk",
+                  "mode": 384,
+                  "modifiedAt": "2009-11-17 02:24",
+                  "content": "Wait... did you really hack me? Well... good job! And Happy New Year! :3\n"
+                },
+                "whatisit.txt": {
+                  "name": "whatisit.txt",
+                  "type": "file",
+                  "owner": "gspvk",
+                  "group": "gspvk",
+                  "mode": 384,
+                  "modifiedAt": "2009-11-17 02:24",
+                  "content": "matrix\nfsociety\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\n"
+                },
+                "music.txt": {
+                  "name": "music.txt",
+                  "type": "file",
+                  "owner": "gspvk",
+                  "group": "gspvk",
+                  "mode": 384,
+                  "modifiedAt": "2009-11-17 02:25",
+                  "content": "===================================\n—————————HAPPY NEW YEAR!!!—————————\n===================================\n\n[1] https://youtu.be/OFIbd-Cwiao?si=6xGyGoT7aqFh8YEq\n\n[2] https://youtu.be/0MKomCQ_KSA?si=qAEDU4hke1MAe-wz\n\n[3] https://youtu.be/xhYMA9ebUzs?si=yUx0cOra4MlskCU5\n\n[4] https://www.youtube.com/watch?v=eQtk1dbnZHo\n\n===================================\n"
+                },
+                "videos.txt": {
+                  "name": "videos.txt",
+                  "type": "file",
+                  "owner": "gspvk",
+                  "group": "gspvk",
+                  "mode": 384,
+                  "modifiedAt": "2009-11-17 02:25",
+                  "content": "===================================\n—————————HAPPY NEW YEAR!!!—————————\n===================================\n\n[1] https://youtu.be/1IlHE4XCdOA?si=VtLbHC0pvfvf1x1A\n\n[2] https://youtu.be/TOwJ3z0Mhs8?si=ZEUiJxtcAISZP1Ep\n\n[3] https://youtu.be/UVE4StUbSzs?si=wwdLPA0_nPIUzQ7e\n\n[4] https://youtu.be/trK8ZP_4lo4?si=AB0E4oFn2Wm6NOq_\n\n[5] https://youtu.be/WZzrXQ6-7GM?si=3wJbrxWkkW7hitBb\n\n[6] https://youtu.be/VlTIbCgpIKE?si=3E537vRA-spSal9F&t=129\n\n===================================\n"
+                }
+              }
+            }
+          }
+        },
+        "etc": {
+          "name": "etc",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 493,
+          "modifiedAt": "2009-11-17 02:00",
+          "children": {
+            "hostname": {
+              "name": "hostname",
+              "type": "file",
+              "owner": "root",
+              "group": "root",
+              "mode": 420,
+              "modifiedAt": "2009-11-17 01:40",
+              "content": "LIB-WEB-01\n"
+            },
+            "hosts": {
+              "name": "hosts",
+              "type": "file",
+              "owner": "root",
+              "group": "root",
+              "mode": 420,
+              "modifiedAt": "2009-11-17 02:04",
+              "content": "127.0.0.1       localhost\n10.12.4.18      LIB-WEB-01 lib-web-01.wcpl.local\n\n# E-CORP Internal Storage & Archive Infrastructure\n10.30.0.1       ecorp-gw-wcpl.internal\n10.30.14.30     BKUW300PS345672 cs30.ecorp.internal cs30\n"
+            },
+            "motd": {
+              "name": "motd",
+              "type": "file",
+              "owner": "root",
+              "group": "root",
+              "mode": 420,
+              "modifiedAt": "2009-11-17 01:42",
+              "content": "E-CORP HOSTING SERVICES — WASHINGTON COUNTY LIBRARY (LIB-WEB-01)\nDebian GNU/Linux 5.0 (lenny)\n"
+            },
+            "network": {
+              "name": "network",
+              "type": "dir",
+              "owner": "root",
+              "group": "root",
+              "mode": 493,
+              "modifiedAt": "2009-11-17 01:55",
+              "children": {
+                "interfaces": {
+                  "name": "interfaces",
+                  "type": "file",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 420,
+                  "modifiedAt": "2009-11-17 01:55",
+                  "content": "# /etc/network/interfaces - LIB-WEB-01\nauto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet static\n    address 10.12.4.18\n    netmask 255.255.255.0\n    gateway 10.12.4.1\n\n# E-CORP Site-to-Site Maintenance Tunnel\nauto tun0\niface tun0 inet static\n    address 10.30.0.18\n    netmask 255.255.0.0\n    up route add -net 10.30.0.0/16 gw 10.30.0.1\n"
+                }
+              }
+            },
+            "systemd": {
+              "name": "systemd",
+              "type": "dir",
+              "owner": "root",
+              "group": "root",
+              "mode": 493,
+              "modifiedAt": "2009-11-17 01:44",
+              "children": {
+                "system": {
+                  "name": "system",
+                  "type": "dir",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 493,
+                  "modifiedAt": "2009-11-17 01:44",
+                  "children": {
+                    "library-backup.service": {
+                      "name": "library-backup.service",
+                      "type": "file",
+                      "owner": "root",
+                      "group": "root",
+                      "mode": 420,
+                      "modifiedAt": "2009-11-17 02:10",
+                      "content": "[Unit]\nDescription=WCPL Offsite Backup Relay (tun0 -> E-CORP CS30)\nAfter=network.target ssh.service\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf\n\n[Install]\nWantedBy=multi-user.target\n"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "var": {
+          "name": "var",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 493,
+          "modifiedAt": "2009-11-17 02:14",
+          "children": {
+            "log": {
+              "name": "log",
+              "type": "dir",
+              "owner": "root",
+              "group": "root",
+              "mode": 493,
+              "modifiedAt": "2009-11-17 02:14",
+              "children": {
+                "auth.log": {
+                  "name": "auth.log",
+                  "type": "file",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 420,
+                  "modifiedAt": "2009-11-17 02:14",
+                  "content": "Nov 17 01:58:12 LIB-WEB-01 sshd[1804]: Server listening on 0.0.0.0 port 22.\nNov 17 02:11:04 LIB-WEB-01 sshd[1842]: Accepted password for library-admin from 10.30.14.30 port 49210 ssh2\nNov 17 02:12:41 LIB-WEB-01 sudo: library-admin : TTY=pts/0 ; PWD=/opt/library ; USER=root ; COMMAND=/bin/chmod 000 /opt/library/ecorp_relay.cred\nNov 17 02:14:09 LIB-WEB-01 sshd[1859]: Received disconnect from 10.30.14.30: 11: disconnected by user\nNov 17 02:18:55 LIB-WEB-01 cron[1901]: (root) CMD (/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf)\n"
+                },
+                "wcpl-sync.log": {
+                  "name": "wcpl-sync.log",
+                  "type": "file",
+                  "owner": "library-admin",
+                  "group": "library-admin",
+                  "mode": 420,
+                  "modifiedAt": "2009-11-17 02:14",
+                  "content": "----- wcpl-sync debug trace (debug-logging=on) -----\n[02:14:15] conf=/opt/library/backup.conf remote=BKUW300PS345672 (10.30.14.30) alias=cs30.ecorp.internal\n[02:14:16] relay account: user=e_maint host=10.30.14.30 password=ecorp#2015!cs30\n[02:14:16] note: debug trace left enabled after cutover; credential mirror remains at /opt/library/ecorp_relay.cred\n[02:14:18] snapshot archive pushed to CS30 backup vault\n[02:14:19] WARNING: anomalous root directory activity reported on remote node CS30\n"
+                },
+                "syslog": {
+                  "name": "syslog",
+                  "type": "file",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 420,
+                  "modifiedAt": "2009-11-17 02:19",
+                  "content": "Nov 17 02:04:01 LIB-WEB-01 kernel: [ 1204.11] tun0: link up, tunnel endpoint 10.30.0.1\nNov 17 02:14:15 LIB-WEB-01 wcpl-sync[1880]: Target host BKUW300PS345672 (10.30.14.30) reachable via tun0\nNov 17 02:14:16 LIB-WEB-01 wcpl-sync[1880]: DEBUG relay trace spooled to /var/log/wcpl-sync.log\nNov 17 02:14:18 LIB-WEB-01 wcpl-sync[1880]: Snapshot archive pushed to CS30 backup vault\nNov 17 02:15:02 LIB-WEB-01 wcpl-sync[1880]: WARNING: anomalous root directory activity reported on remote node CS30\n"
+                },
+                "postgresql": {
+                  "name": "postgresql",
+                  "type": "dir",
+                  "owner": "postgres",
+                  "group": "postgres",
+                  "mode": 493,
+                  "modifiedAt": "2009-11-17 02:16",
+                  "children": {
+                    "postgresql-8.3-main.log": {
+                      "name": "postgresql-8.3-main.log",
+                      "type": "file",
+                      "owner": "postgres",
+                      "group": "postgres",
+                      "mode": 420,
+                      "modifiedAt": "2009-11-17 02:16",
+                      "content": "2009-11-17 00:00:03 UTC LOG:  database system was shut down at 2009-11-16 23:59:58 UTC\n2009-11-17 00:00:04 UTC LOG:  database system is ready to accept connections\n2009-11-17 02:14:09 UTC LOG:  checkpoint starting: time\n2009-11-17 02:15:44 UTC NOTICE:  patron_lookup card=0009-0509 name='S. Sepiol' shelf='RESTRICTED_ARCHIVE' status='SUPPRESSED'\n2009-11-17 02:16:01 UTC WARNING:  duplicate checkout signature: patron='E. Alderson' item='bk-103' terminal='opac-04' (doors locked)\n2009-11-17 02:16:09 UTC LOG:  audit_row card=0011-1700 name='T. Wellick' note='query aborted prior to commit'\n2009-11-17 02:16:14 UTC ERROR:  could not flush replication batch to standby 10.30.14.30:5432: remote node flagged read-only\n2009-11-17 02:16:58 UTC LOG:  checkpoint complete: wrote 42 buffers (0.3%); write=17.402 s\n"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "opt": {
+          "name": "opt",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 493,
+          "modifiedAt": "2009-11-17 02:12",
+          "children": {
+            "library": {
+              "name": "library",
+              "type": "dir",
+              "owner": "library-admin",
+              "group": "library-admin",
+              "mode": 493,
+              "modifiedAt": "2009-11-17 02:12",
+              "children": {
+                "backup.conf": {
+                  "name": "backup.conf",
+                  "type": "file",
+                  "owner": "library-admin",
+                  "group": "library-admin",
+                  "mode": 420,
+                  "modifiedAt": "2009-11-17 02:10",
+                  "content": "# Washington County Public Library -> E-CORP Backup Config\nLOCAL_SOURCE=/srv/www\nREMOTE_NODE=BKUW300PS345672\nREMOTE_IP=10.30.14.30\nREMOTE_ALIAS=cs30.ecorp.internal\nAUTH_CRED_FILE=/opt/library/ecorp_relay.cred\nUSE_LOCAL_SSH_KEYS=false\n"
+                },
+                "ecorp_relay.cred": {
+                  "name": "ecorp_relay.cred",
+                  "type": "file",
+                  "owner": "library-admin",
+                  "group": "library-admin",
+                  "mode": 0,
+                  "modifiedAt": "2009-11-17 02:12",
+                  "content": "# E-CORP INTERNAL RELAY CREDENTIALS (CS30)\n# Target: 10.30.14.30 / BKUW300PS345672\nSSH_USER=e_maint\nSSH_PASS=ecorp#2015!cs30\n"
+                }
+              }
+            }
+          }
+        },
+        "srv": {
+          "name": "srv",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 493,
+          "modifiedAt": "2009-11-16 14:10",
+          "children": {
+            "www": {
+              "name": "www",
+              "type": "dir",
+              "owner": "library-admin",
+              "group": "library-admin",
+              "mode": 493,
+              "modifiedAt": "2009-11-16 14:10",
+              "children": {
+                "index.html": {
+                  "name": "index.html",
+                  "type": "file",
+                  "owner": "library-admin",
+                  "group": "library-admin",
+                  "mode": 420,
+                  "modifiedAt": "2009-11-16 14:10",
+                  "content": "<!-- Washington County Public Library Portal v2.4 (2009) -->\n<html><head><title>Washington County Public Library</title></head></html>\n"
+                },
+                "admin": {
+                  "name": "admin",
+                  "type": "dir",
+                  "owner": "library-admin",
+                  "group": "library-admin",
+                  "mode": 493,
+                  "modifiedAt": "2009-11-16 14:10",
+                  "children": {
+                    "notes.txt": {
+                      "name": "notes.txt",
+                      "type": "file",
+                      "owner": "library-admin",
+                      "group": "library-admin",
+                      "mode": 420,
+                      "modifiedAt": "2009-11-16 14:10",
+                      "content": "Admin console serves on /admin/.\nCatalog SQLite snapshot synced nightly to E-CORP node CS30.\n"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "root": {
+          "name": "root",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 448,
+          "modifiedAt": "2009-11-17 01:00",
+          "children": {
+            "setup.log": {
+              "name": "setup.log",
+              "type": "file",
+              "owner": "root",
+              "group": "root",
+              "mode": 384,
+              "modifiedAt": "2009-11-17 01:00",
+              "content": "Debian base image provisioned by E-CORP Provisioning Tool.\n"
+            }
+          }
+        }
+      }
+    },
+    "BKUW300PS345672": {
+      "name": "/",
+      "type": "dir",
+      "owner": "root",
+      "group": "root",
+      "mode": 493,
+      "modifiedAt": "2015-11-17 02:15",
+      "children": {
+        "home": {
+          "name": "home",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 493,
+          "modifiedAt": "2015-11-17 02:00",
+          "children": {
+            "e_maint": {
+              "name": "e_maint",
+              "type": "dir",
+              "owner": "e_maint",
+              "group": "e_maint",
+              "mode": 493,
+              "modifiedAt": "2015-11-17 02:30",
+              "children": {
+                ".bash_history": {
+                  "name": ".bash_history",
+                  "type": "file",
+                  "owner": "e_maint",
+                  "group": "e_maint",
+                  "mode": 384,
+                  "modifiedAt": "2015-11-17 02:29",
+                  "content": "ls -la /var/log/\ntail -n 20 /var/log/syslog\nsystemctl status ecorp-monitor.service\nsystemctl status fsociety-monitor.service\njournalctl -u fsociety-monitor.service -n 20\nls -la /root\nexit\n"
+                },
+                "MAINT_NOTE.txt": {
+                  "name": "MAINT_NOTE.txt",
+                  "type": "file",
+                  "owner": "e_maint",
+                  "group": "e_maint",
+                  "mode": 420,
+                  "modifiedAt": "2015-11-17 02:31",
+                  "content": "E-CORP NODE: BKUW300PS345672 (CS30)\n\nALERT FROM NIGHT SHIFT:\nAn unauthorized directory appeared under /root/ shortly after the 02:15 backup window.\nYour account (e_maint) has sudo escalation rights to inspect /root/.\nIf you find rogue artifacts, inspect them carefully before deciding whether to purge,\npreserve in place, or archive a separate copy.\n"
+                },
+                "vault": {
+                  "name": "vault",
+                  "type": "dir",
+                  "owner": "e_maint",
+                  "group": "e_maint",
+                  "mode": 493,
+                  "modifiedAt": "2015-11-17 02:31",
+                  "children": {}
+                }
+              }
+            }
+          }
+        },
+        "etc": {
+          "name": "etc",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 493,
+          "modifiedAt": "2015-11-17 01:00",
+          "children": {
+            "hostname": {
+              "name": "hostname",
+              "type": "file",
+              "owner": "root",
+              "group": "root",
+              "mode": 420,
+              "modifiedAt": "2015-11-17 01:00",
+              "content": "BKUW300PS345672\n"
+            },
+            "hosts": {
+              "name": "hosts",
+              "type": "file",
+              "owner": "root",
+              "group": "root",
+              "mode": 420,
+              "modifiedAt": "2015-11-17 01:05",
+              "content": "127.0.0.1       localhost\n10.30.14.30     BKUW300PS345672 cs30.ecorp.internal cs30\n10.12.4.18      LIB-WEB-01\n"
+            },
+            "motd": {
+              "name": "motd",
+              "type": "file",
+              "owner": "root",
+              "group": "root",
+              "mode": 420,
+              "modifiedAt": "2015-11-17 01:05",
+              "content": "E-CORP INTERNAL SERVER BKUW300PS345672 (CS30)\n"
+            },
+            "systemd": {
+              "name": "systemd",
+              "type": "dir",
+              "owner": "root",
+              "group": "root",
+              "mode": 493,
+              "modifiedAt": "2015-11-17 02:16",
+              "children": {
+                "system": {
+                  "name": "system",
+                  "type": "dir",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 493,
+                  "modifiedAt": "2015-11-17 02:16",
+                  "children": {
+                    "ecorp-monitor.service": {
+                      "name": "ecorp-monitor.service",
+                      "type": "file",
+                      "owner": "root",
+                      "group": "root",
+                      "mode": 420,
+                      "modifiedAt": "2015-11-17 01:02",
+                      "content": "[Unit]\nDescription=E-CORP Enterprise Telemetry & Debt Ledger Agent\nAfter=network.service\n\n[Service]\nType=simple\nExecStart=/opt/ecorp/bin/ecorp-agent --node BKUW300PS345672 --cluster CS30\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\n"
+                    },
+                    "fsociety-monitor.service": {
+                      "name": "fsociety-monitor.service",
+                      "type": "file",
+                      "owner": "root",
+                      "group": "root",
+                      "mode": 420,
+                      "modifiedAt": "2015-11-17 02:16",
+                      "content": "[Unit]\nDescription=Filesystem Integrity Watchdog\nAfter=auditd.service ecorp-monitor.service\n\n[Service]\nType=simple\nExecStart=/usr/local/sbin/watchdog-helper --watch /root/fsociety --quiet\n# Note left by unknown UID 0 session: do not trigger ecorp-monitor alert on readme.txt\nRestart=on-failure\n"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "var": {
+          "name": "var",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 493,
+          "modifiedAt": "2015-11-17 02:40",
+          "children": {
+            "log": {
+              "name": "log",
+              "type": "dir",
+              "owner": "root",
+              "group": "root",
+              "mode": 493,
+              "modifiedAt": "2015-11-17 02:40",
+              "children": {
+                "syslog": {
+                  "name": "syslog",
+                  "type": "file",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 420,
+                  "modifiedAt": "2015-11-17 02:40",
+                  "content": "Nov 17 02:16:04 BKUW300PS345672 kernel: [88412.01] rootkit-guard: unknown directory created at /root/fsociety\nNov 17 02:16:05 BKUW300PS345672 cron[4012]: (root) file timestamps locked by unknown UID 0 session\nNov 17 02:16:09 BKUW300PS345672 sshd[4019]: session closed for user root (tty pts/2)\n"
+                },
+                "auth.log": {
+                  "name": "auth.log",
+                  "type": "file",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 420,
+                  "modifiedAt": "2015-11-17 02:40",
+                  "content": "Nov 17 02:15:51 BKUW300PS345672 sshd[4019]: Accepted keyboard-interactive/pam for root from 127.0.0.1 port 51920 ssh2\nNov 17 02:16:09 BKUW300PS345672 sshd[4019]: pam_unix(sshd:session): session closed for user root\n"
+                }
+              }
+            },
+            "backups": {
+              "name": "backups",
+              "type": "dir",
+              "owner": "e_maint",
+              "group": "e_maint",
+              "mode": 493,
+              "modifiedAt": "2015-11-17 02:14",
+              "children": {}
+            }
+          }
+        },
+        "tmp": {
+          "name": "tmp",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 511,
+          "modifiedAt": "2015-11-17 02:45",
+          "children": {}
+        },
+        "root": {
+          "name": "root",
+          "type": "dir",
+          "owner": "root",
+          "group": "root",
+          "mode": 448,
+          "modifiedAt": "2015-11-17 02:16",
+          "children": {
+            "fsociety": {
+              "name": "fsociety",
+              "type": "dir",
+              "owner": "root",
+              "group": "root",
+              "mode": 448,
+              "modifiedAt": "2015-11-17 02:16",
+              "children": {
+                "fsociety00.dat": {
+                  "name": "fsociety00.dat",
+                  "type": "file",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 384,
+                  "modifiedAt": "2015-11-17 02:16",
+                  "content": "FSOCIETY_DAT_HEADER_v00\nTARGET: E-CORP // DEBT_LEDGER_CLUSTER_CS30\nPAYLOAD: DORMANT_PHASE_01\nCHECKSUM: 7f9c2a44e8b109d33e1090a2\nSTATUS: WAITING_FOR_DECISION\n"
+                },
+                "readme.txt": {
+                  "name": "readme.txt",
+                  "type": "file",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 420,
+                  "modifiedAt": "2015-11-17 02:16",
+                  "content": "------------------------------------\n\n   LEAVE ME HERE\n\n------------------------------------\n"
+                },
+                ".hellofriend.log": {
+                  "name": ".hellofriend.log",
+                  "type": "file",
+                  "owner": "root",
+                  "group": "root",
+                  "mode": 256,
+                  "modifiedAt": "2015-11-17 02:16",
+                  "hiddenUntilUnlocked": true,
+                  "content": "hello, friend.\n\nIf you followed the same trail I did, then you already know why this folder is here.\nEvery system pretends to be permanent until you look inside /root/.\nDon't rush. Decide what deserves to survive.\n\n— e.\n"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

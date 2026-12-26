@@ -1,0 +1,40 @@
+{
+  "portalAccounts": [
+    {
+      "username": "library-admin",
+      "password": "wcpl-legacy",
+      "displayName": "WCPL Circulation & Systems Admin",
+      "role": "Branch Administrator"
+    }
+  ],
+  "staffDirectory": [
+    {
+      "username": "library-admin",
+      "fullName": "Margaret Trent (Circulation Lead)",
+      "department": "Administration",
+      "access": "Portal + LIB-WEB-01 Local",
+      "lastLogin": "Nov 17, 09:14 (Legacy)"
+    },
+    {
+      "username": "d.romero",
+      "fullName": "Daniel Romero",
+      "department": "Catalog & Circulation",
+      "access": "Catalog Editor",
+      "lastLogin": "Nov 16, 17:42"
+    },
+    {
+      "username": "e.alderson",
+      "fullName": "Elliot Alderson (Volunteer)",
+      "department": "Archival Digitization",
+      "access": "Read-Only Catalog",
+      "lastLogin": "Nov 14, 21:03"
+    },
+    {
+      "username": "g.moss",
+      "fullName": "Gideon Moss (E-CORP Liaison)",
+      "department": "External Hosting",
+      "access": "Scheduled Maintenance",
+      "lastLogin": "Nov 17, 02:11"
+    }
+  ]
+}

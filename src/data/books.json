@@ -1,0 +1,241 @@
+{
+  "books": [
+    {
+      "id": "bk-101",
+      "title": "Simulacra and Simulation",
+      "author": "Jean Baudrillard",
+      "year": 1981,
+      "callNumber": "149.9 BAU",
+      "category": "Philosophy",
+      "status": "Available",
+      "shelf": "2nd Floor — Humanities",
+      "popular": true,
+      "staffPick": true,
+      "staffReviewer": "E. Alderson, Volunteer Cataloger",
+      "description": "An examination of symbols, signs, and how mediated systems gradually replace the physical world they claim to represent.",
+      "quote": "The simulacrum is never that which conceals the truth—it is the truth which conceals that there is none."
+    },
+    {
+      "id": "bk-102",
+      "title": "The Cuckoo's Egg",
+      "author": "Clifford Stoll",
+      "year": 1989,
+      "callNumber": "005.8 STO",
+      "category": "Computing & Networks",
+      "status": "Available",
+      "shelf": "1st Floor — Reference & Tech",
+      "popular": true,
+      "staffPick": true,
+      "staffReviewer": "G. Moss, Regional IT Liaison",
+      "description": "A true account of tracking an unauthorized intruder through early university and defense networks starting from a 75-cent accounting discrepancy.",
+      "quote": "A quiet discrepancy in an ordinary log file is rarely an accident; someone simply hoped nobody was reading."
+    },
+    {
+      "id": "bk-103",
+      "title": "Notes from Underground",
+      "author": "Fdr Vastoevsky",
+      "year": 1864,
+      "callNumber": "891.73 DOS",
+      "category": "Classic Literature",
+      "status": "Available",
+      "shelf": "2nd Floor — World Fiction",
+      "popular": true,
+      "staffPick": true,
+      "staffReviewer": "M. Trent, Reference Desk",
+      "description": "An isolated narrator rejects the tidy arithmetic of modern society and retreats into his own subterranean monologue.",
+      "quote": "I am a sick man... I am a spiteful man. Yet there is no comfort in pretending the system above is healthy.",
+      "librarianNote": "Checked out repeatedly by evening volunteer catalogers; binding worn around chapter II."
+    },
+    {
+      "id": "bk-104",
+      "title": "1984",
+      "author": "George Orwell",
+      "year": 1949,
+      "callNumber": "823.912 ORW",
+      "category": "Classic Literature",
+      "status": "Checked Out",
+      "shelf": "1st Floor — Fiction A-Z",
+      "popular": true,
+      "staffPick": false,
+      "lastCheckedOut": "Never returned",
+      "borrower": "[REDACTED]",
+      "description": "A cautionary novel of institutional memory, rewritten records, and quiet rebellion inside an omnipresent administrative apparatus.",
+      "quote": "Who controls the past controls the future: who controls the present controls the past."
+    },
+    {
+      "id": "bk-105",
+      "title": "A Clockwork Orange",
+      "author": "Anthony Burgess",
+      "year": 1962,
+      "callNumber": "823.914 BUR",
+      "category": "Classic Literature",
+      "status": "Available",
+      "shelf": "1st Floor — Fiction A-Z",
+      "popular": false,
+      "staffPick": true,
+      "staffReviewer": "D. Romero, Circulation",
+      "description": "A dark satire examining behavioral conditioning, free will, and what remains of a person when choice is engineered away.",
+      "quote": "When a man cannot choose, he ceases to be a man—no matter how peaceful the street looks from above."
+    },
+    {
+      "id": "bk-106",
+      "title": "The Art of Deception",
+      "author": "Kevin D. Mitnick",
+      "year": 2002,
+      "callNumber": "005.8 MIT",
+      "category": "Computing & Networks",
+      "status": "Available",
+      "shelf": "1st Floor — Reference & Tech",
+      "popular": true,
+      "staffPick": false,
+      "description": "Case studies showing how human trust, routine administrative habits, and overlooked memos outweigh technical locks.",
+      "quote": "Security fails most often not at the firewall, but on the sticky note beneath a trusted keyboard."
+    },
+    {
+      "id": "bk-107",
+      "title": "Fahrenheit 451",
+      "author": "Ray Bradbury",
+      "year": 1953,
+      "callNumber": "813.54 BRA",
+      "category": "Classic Literature",
+      "status": "Available",
+      "shelf": "1st Floor — Fiction A-Z",
+      "popular": false,
+      "staffPick": false,
+      "description": "In a world where books are erased to preserve comfort, quiet keepers memorize pages so nothing essential vanishes.",
+      "quote": "Leave it where it is—sometimes the bravest act is refusing to erase a fragile record."
+    },
+    {
+      "id": "bk-108",
+      "title": "The UNIX Programming Environment",
+      "author": "Brian W. Kernighan & Rob Pike",
+      "year": 1984,
+      "callNumber": "005.43 KER",
+      "category": "Computing & Networks",
+      "status": "Available",
+      "shelf": "1st Floor — Reference & Tech",
+      "popular": false,
+      "staffPick": false,
+      "description": "Classic guide to shell pipelines, file permissions, and small composable tools for managing multi-user systems.",
+      "quote": "Every file carries its own boundary; know who owns it before you decide what to keep."
+    }
+  ],
+  "literaryQuotes": [
+    {
+      "rank": 1,
+      "quote": "Hello, friend. That's lame—maybe I should give you a real name, but that's a slippery slope inside an archive.",
+      "source": "Anonymous Marginalia, Washington County Zine Collection",
+      "duration": "0:18"
+    },
+    {
+      "rank": 2,
+      "quote": "Control can sometimes be an illusion. But sometimes you need an illusion to get through the afternoon shift.",
+      "source": "E. Alderson, Volunteer Reading Notes",
+      "duration": "0:15"
+    },
+    {
+      "rank": 3,
+      "quote": "The simulacrum is never that which conceals the truth—it is the truth which conceals that there is none.",
+      "source": "Jean Baudrillard, Simulacra and Simulation (1981)",
+      "duration": "0:20"
+    },
+    {
+      "rank": 4,
+      "quote": "Who controls the past controls the future: who controls the present controls the past.",
+      "source": "George Orwell, 1984 (1949)",
+      "duration": "0:14"
+    },
+    {
+      "rank": 5,
+      "quote": "When a man cannot choose, he ceases to be a man.",
+      "source": "Anthony Burgess, A Clockwork Orange (1962)",
+      "duration": "0:16"
+    },
+    {
+      "rank": 6,
+      "quote": "An invisible empire of paper debt looks permanent until someone pulls the ledger out from under it.",
+      "source": "A. Price, Municipal Economics Lecture (2008)",
+      "duration": "0:19"
+    },
+    {
+      "rank": 7,
+      "quote": "A quiet discrepancy in an ordinary log file is rarely an accident.",
+      "source": "Clifford Stoll, The Cuckoo's Egg (1989)",
+      "duration": "0:17"
+    },
+    {
+      "rank": 8,
+      "quote": "They don't burn books anymore; they simply migrate the catalog and delete the index.",
+      "source": "Washington County Librarians Guild Newsletter (Autumn Archive)",
+      "duration": "0:21"
+    },
+    {
+      "rank": 9,
+      "quote": "I am a sick man... I am a spiteful man.",
+      "source": "Fdr Vastoevsky, Notes from Underground (1864)",
+      "duration": "0:14"
+    },
+    {
+      "rank": 10,
+      "quote": "Leave me here. Some things aren't meant to be cleaned up before midnight.",
+      "source": "Unattributed Note, Rare Books Reading Room",
+      "duration": "0:22"
+    }
+  ],
+  "news": [
+    {
+      "id": "news-holiday",
+      "isNew": true,
+      "date": "December 26",
+      "author": "Washington County Library Staff & Board",
+      "title": "Season's Greetings & Happy New Year to Our Readers!",
+      "summary": "Warm wishes from all of us at the Main Branch as we head into the coming New Year. Stop by for hot cocoa reading lists, extended winter checkout periods, and festive displays.",
+      "body": "The Board of Trustees, reference librarians, and volunteers of Washington County Public Library wish every patron a warm holiday season and a Happy New Year! Wishing you quiet evenings, good company, and many unforgettable books in the year ahead — without further interruption - let's celebrate and read some books!",
+      "paragraphs": [
+        "The Board of Trustees, reference librarians, and volunteers of Washington County Public Library wish every patron a warm holiday season and a Happy New Year!",
+        "As the days grow shorter and snow settles along Oak Street, our Main Branch remains open for cozy reading, free computer access, and seasonal displays compiled by staff members from every department.",
+        "Please note that standard holiday borrowing extensions apply automatically to circulating fiction and archival paperbacks checked out through the end of the season. Return drops outside the front portico remain accessible around the clock.",
+        "Thank you for visiting, borrowing, and keeping our community library lively all year long. We look forward to welcoming you back in the New Year — without further interruption - let's celebrate and read some books!"
+      ]
+    },
+    {
+      "id": "news-1",
+      "date": "November 17 (Archived)",
+      "author": "Gideon Moss, E-CORP Municipal Hosting Liaison",
+      "title": "Infrastructure Migration to E-CORP Enterprise Solutions Complete",
+      "summary": "Washington County Public Library has completed overnight server hosting migration to E-CORP Enterprise Solutions. Public catalog terminals remain online.",
+      "body": "Following our overnight hosting cutover on November 17, our primary web and catalog host (LIB-WEB-01) operates under E-CORP Enterprise Solutions municipal hosting. Public catalog terminals and reference search indices remain online without interruption.",
+      "paragraphs": [
+        "Following our overnight hosting cutover on November 17, our primary web and catalog host (LIB-WEB-01) operates under E-CORP Enterprise Solutions municipal hosting. All public catalog terminals and reference search indices remain online without interruption.",
+        "Overnight maintenance transferred static web assets, circulation logs, and nightly backup jobs to regional hosting infrastructure connected via site-to-site tunnel. Library patrons should experience no changes when browsing the Online Public Access Catalog.",
+        "Staff members requiring catalog updates or circulation adjustments should sign in through the Staff Administration Portal."
+      ]
+    },
+    {
+      "id": "news-2",
+      "date": "November 12 (Archived)",
+      "author": "Margaret Trent, Reference & Periodicals Lead",
+      "title": "Winter Reading Program & Top 10 Literary Quotes Feature",
+      "summary": "Explore our curated audio-visual showcase of enduring literary passages, compiled by reference staff and community volunteers.",
+      "body": "Stop by the second floor reading room or stream our local Top 10 Literary Quotes presentation directly from the portal sidebar. Special thanks to volunteer cataloger E. Alderson for digitizing archival marginalia.",
+      "paragraphs": [
+        "Stop by the second floor reading room or browse our local Top 10 Literary Quotes presentation directly from the portal sidebar.",
+        "This season's compilation pairs twentieth-century speculative fiction, nineteenth-century philosophical prose, and selected passages recovered from Washington County's zine and small-press archive.",
+        "Special thanks to volunteer cataloger E. Alderson for assisting with archival marginalia indexing during evening digitization hours."
+      ]
+    },
+    {
+      "id": "news-3",
+      "date": "November 3 (Archived)",
+      "author": "Washington County Library Board",
+      "title": "Holiday Hours & Municipal Budget Update",
+      "summary": "Main branch will observe Thanksgiving and December holiday hours. Extended evening quiet study hours remain in effect Tuesdays and Thursdays.",
+      "body": "Despite municipal budget tightening across Washington County, free public internet stations and reference services remain open six days a week thanks to community sponsorship.",
+      "paragraphs": [
+        "Main branch will observe standard Thanksgiving and winter holiday closures while preserving extended evening quiet study hours on Tuesdays and Thursdays through 8:00 PM.",
+        "Despite municipal budget tightening across Washington County, free public internet stations, microfilm readers, and interlibrary loan services remain open six days a week thanks to community sponsorship.",
+        "Patrons with overdue notices from the October system maintenance window may speak with the Circulation Desk to have late fees waived."
+      ]
+    }
+  ]
+}

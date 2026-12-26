@@ -1,0 +1,564 @@
+{
+  "services": {
+    "LIB-WEB-01": {
+      "nginx.service": {
+        "name": "nginx.service",
+        "description": "A high performance web server and reverse proxy server",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "forking",
+        "pid": 1412,
+        "execStart": "/usr/sbin/nginx -g \"daemon on; master_process on;\"",
+        "memory": "18.4M",
+        "user": "www-data",
+        "startedAt": "2009-11-17 01:44:10 EST",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:44:10",
+            "unit": "nginx.service",
+            "pid": 1412,
+            "message": "Starting A high performance web server and reverse proxy server..."
+          },
+          {
+            "timestamp": "Nov 17 01:44:10",
+            "unit": "nginx.service",
+            "pid": 1412,
+            "message": "Serving virtual host /srv/www (proxy pass /admin/ -> 127.0.0.1:8080)"
+          },
+          {
+            "timestamp": "Nov 17 01:44:11",
+            "unit": "nginx.service",
+            "pid": 1412,
+            "message": "Started A high performance web server and reverse proxy server."
+          }
+        ]
+      },
+      "postgresql.service": {
+        "name": "postgresql.service",
+        "description": "PostgreSQL RDBMS — WCPL Circulation & OPAC Index",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "forking",
+        "pid": 1528,
+        "execStart": "/usr/lib/postgresql/8.3/bin/postgres -D /var/lib/postgresql/8.3/main",
+        "memory": "64.2M",
+        "user": "postgres",
+        "startedAt": "2009-11-17 01:44:18 EST",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:44:18",
+            "unit": "postgresql.service",
+            "pid": 1528,
+            "message": "Database cluster ready to accept local connections on 127.0.0.1:5432"
+          },
+          {
+            "timestamp": "Nov 17 02:14:12",
+            "unit": "postgresql.service",
+            "pid": 1528,
+            "message": "Catalog snapshot dump completed (48,214 bibliographic rows)"
+          }
+        ]
+      },
+      "ssh.service": {
+        "name": "ssh.service",
+        "description": "OpenBSD Secure Shell server",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "notify",
+        "pid": 1804,
+        "execStart": "/usr/sbin/sshd -D",
+        "memory": "6.8M",
+        "user": "root",
+        "startedAt": "2009-11-17 01:58:12 EST",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:58:12",
+            "unit": "ssh.service",
+            "pid": 1804,
+            "message": "Server listening on 0.0.0.0 port 22."
+          },
+          {
+            "timestamp": "Nov 17 02:11:04",
+            "unit": "ssh.service",
+            "pid": 1842,
+            "message": "Accepted password for library-admin from 10.30.14.30 port 49210 ssh2"
+          },
+          {
+            "timestamp": "Nov 17 02:14:09",
+            "unit": "ssh.service",
+            "pid": 1859,
+            "message": "Received disconnect from 10.30.14.30: 11: disconnected by user"
+          }
+        ]
+      },
+      "cron.service": {
+        "name": "cron.service",
+        "description": "Regular background program processing daemon",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "simple",
+        "pid": 1901,
+        "execStart": "/usr/sbin/cron -f",
+        "memory": "3.1M",
+        "user": "root",
+        "startedAt": "2009-11-17 01:44:22 EST",
+        "logs": [
+          {
+            "timestamp": "Nov 17 02:00:01",
+            "unit": "cron.service",
+            "pid": 1901,
+            "message": "(root) CMD (/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf)"
+          },
+          {
+            "timestamp": "Nov 17 02:18:55",
+            "unit": "cron.service",
+            "pid": 1901,
+            "message": "(root) CMD (/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf)"
+          }
+        ]
+      },
+      "library-backup.service": {
+        "name": "library-backup.service",
+        "description": "WCPL Offsite Backup Relay (tun0 -> E-CORP CS30)",
+        "loadState": "loaded",
+        "activeState": "inactive",
+        "subState": "dead",
+        "enabled": true,
+        "type": "oneshot",
+        "pid": null,
+        "execStart": "/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf",
+        "memory": "0B",
+        "user": "root",
+        "startedAt": "2009-11-17 02:14:15 EST",
+        "logs": [
+          {
+            "timestamp": "Nov 17 02:14:15",
+            "unit": "library-backup.service",
+            "pid": 1880,
+            "message": "Target host BKUW300PS345672 (10.30.14.30) reachable via tun0"
+          },
+          {
+            "timestamp": "Nov 17 02:14:18",
+            "unit": "library-backup.service",
+            "pid": 1880,
+            "message": "Snapshot archive pushed to CS30 backup vault"
+          },
+          {
+            "timestamp": "Nov 17 02:15:02",
+            "unit": "library-backup.service",
+            "pid": 1880,
+            "message": "WARNING: anomalous root directory activity reported on remote node CS30"
+          }
+        ]
+      }
+    },
+    "BKUW300PS345672": {
+      "sshd.service": {
+        "name": "sshd.service",
+        "description": "OpenSSH Server Daemon (E-CORP Internal Perimeter)",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "notify",
+        "pid": 3890,
+        "execStart": "/usr/sbin/sshd -D -o PermitRootLogin=no",
+        "memory": "8.4M",
+        "user": "root",
+        "startedAt": "2015-11-17 01:02:00 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:02:00",
+            "unit": "sshd.service",
+            "pid": 3890,
+            "message": "Server listening on 10.30.14.30 port 22."
+          },
+          {
+            "timestamp": "Nov 17 02:15:51",
+            "unit": "sshd.service",
+            "pid": 4019,
+            "message": "Accepted keyboard-interactive/pam for root from 127.0.0.1 port 51920 ssh2"
+          },
+          {
+            "timestamp": "Nov 17 02:16:09",
+            "unit": "sshd.service",
+            "pid": 4019,
+            "message": "pam_unix(sshd:session): session closed for user root (tty pts/2)"
+          }
+        ]
+      },
+      "ecorp-monitor.service": {
+        "name": "ecorp-monitor.service",
+        "description": "E-CORP Enterprise Telemetry & Debt Ledger Agent",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "simple",
+        "pid": 3914,
+        "execStart": "/opt/ecorp/bin/ecorp-agent --node BKUW300PS345672 --cluster CS30",
+        "memory": "42.6M",
+        "user": "root",
+        "startedAt": "2015-11-17 01:02:05 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:02:05",
+            "unit": "ecorp-monitor.service",
+            "pid": 3914,
+            "message": "Connected to central collector ecorp-core-east02.internal:9443"
+          },
+          {
+            "timestamp": "Nov 17 02:15:00",
+            "unit": "ecorp-monitor.service",
+            "pid": 3914,
+            "message": "Accepted incoming municipal sync from LIB-WEB-01 (10.30.0.18)"
+          }
+        ]
+      },
+      "auditd.service": {
+        "name": "auditd.service",
+        "description": "Security Auditing Service",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "forking",
+        "pid": 3710,
+        "execStart": "/sbin/auditd",
+        "memory": "11.2M",
+        "user": "root",
+        "startedAt": "2015-11-17 01:01:48 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:01:48",
+            "unit": "auditd.service",
+            "pid": 3710,
+            "message": "Audit daemon initialized with rule set /etc/audit/ecorp.rules"
+          },
+          {
+            "timestamp": "Nov 17 02:16:04",
+            "unit": "auditd.service",
+            "pid": 3710,
+            "message": "ANOMALY_PATH: unverified inode tree created under /root/ (UID 0)"
+          }
+        ]
+      },
+      "systemd-journald.service": {
+        "name": "systemd-journald.service",
+        "description": "Journal Service",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "notify",
+        "pid": 412,
+        "execStart": "/lib/systemd/systemd-journald",
+        "memory": "384.0M",
+        "user": "root",
+        "startedAt": "2015-11-17 01:01:38 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:01:38",
+            "unit": "systemd-journald.service",
+            "pid": 412,
+            "message": "Runtime Journal (/run/log/journal/) is 8.0M, max 64.0M."
+          }
+        ]
+      },
+      "postgresql.service": {
+        "name": "postgresql.service",
+        "description": "PostgreSQL 9.4 — E-CORP Debt Ledger Primary",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "notify",
+        "pid": 3012,
+        "execStart": "/usr/lib/postgresql/9.4/bin/postgres -D /var/lib/postgresql/9.4/main -c config_file=/etc/postgresql/9.4/main/postgresql.conf",
+        "memory": "65536.0M",
+        "user": "postgres",
+        "startedAt": "2015-11-17 01:02:12 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:02:12",
+            "unit": "postgresql.service",
+            "pid": 3012,
+            "message": "database system is ready to accept connections"
+          },
+          {
+            "timestamp": "Nov 17 01:05:40",
+            "unit": "postgresql.service",
+            "pid": 3012,
+            "message": "streaming replication receiver started on 10.30.14.31:5432 (sync_standby)"
+          },
+          {
+            "timestamp": "Nov 17 02:14:18",
+            "unit": "postgresql.service",
+            "pid": 3012,
+            "message": "checkpoint complete: wrote 18432 buffers (2.7%); sync=0.194 s"
+          }
+        ]
+      },
+      "redis-server.service": {
+        "name": "redis-server.service",
+        "description": "Redis 3.0 — Ledger Cache & Session Queue",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "simple",
+        "pid": 3120,
+        "execStart": "/usr/bin/redis-server 127.0.0.1:6379 --maxmemory 16gb --save 900 1",
+        "memory": "16384.0M",
+        "user": "redis",
+        "startedAt": "2015-11-17 01:02:18 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:02:18",
+            "unit": "redis-server.service",
+            "pid": 3120,
+            "message": "Ready to accept connections"
+          },
+          {
+            "timestamp": "Nov 17 02:12:00",
+            "unit": "redis-server.service",
+            "pid": 3120,
+            "message": "Background saving terminated with success (RDB 1.42 GiB)"
+          }
+        ]
+      },
+      "ecorp-ledger.service": {
+        "name": "ecorp-ledger.service",
+        "description": "E-CORP Debt Ledger Transaction Engine (CS30 Shard 03)",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "simple",
+        "pid": 2950,
+        "execStart": "/opt/ecorp/bin/ledger-engine --shard cs30-03 --db postgresql://ledger@127.0.0.1:5432/debt --cache 127.0.0.1:6379",
+        "memory": "32768.0M",
+        "user": "ecorp",
+        "startedAt": "2015-11-17 01:02:24 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:02:24",
+            "unit": "ecorp-ledger.service",
+            "pid": 2950,
+            "message": "Shard cs30-03 attached to DEBT_LEDGER_CLUSTER_CS30 (16/16 replicas healthy)"
+          },
+          {
+            "timestamp": "Nov 17 02:15:01",
+            "unit": "ecorp-ledger.service",
+            "pid": 2950,
+            "message": "Write-ahead queue drained: 0 pending transactions"
+          }
+        ]
+      },
+      "nginx.service": {
+        "name": "nginx.service",
+        "description": "E-CORP Internal TLS API Gateway",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "forking",
+        "pid": 2104,
+        "execStart": "/usr/sbin/nginx -g \"daemon on; master_process on;\"",
+        "memory": "512.0M",
+        "user": "root",
+        "startedAt": "2015-11-17 01:02:30 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:02:30",
+            "unit": "nginx.service",
+            "pid": 2104,
+            "message": "start worker processes"
+          },
+          {
+            "timestamp": "Nov 17 01:02:31",
+            "unit": "nginx.service",
+            "pid": 2104,
+            "message": "Listening on 10.30.14.30:443 ssl http2 (upstream: ledger-engine, ecorp-agent)"
+          }
+        ]
+      },
+      "docker.service": {
+        "name": "docker.service",
+        "description": "Docker Application Container Engine",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "notify",
+        "pid": 2210,
+        "execStart": "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
+        "memory": "768.0M",
+        "user": "root",
+        "startedAt": "2015-11-17 01:02:36 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:02:36",
+            "unit": "docker.service",
+            "pid": 2210,
+            "message": "Docker daemon listening on /var/run/docker.sock"
+          },
+          {
+            "timestamp": "Nov 17 01:03:02",
+            "unit": "docker.service",
+            "pid": 2210,
+            "message": "Loaded containers: ecorp-ledger-sidecar, ecorp-log-shipper (2 running)"
+          }
+        ]
+      },
+      "rsyslog.service": {
+        "name": "rsyslog.service",
+        "description": "System Log Forwarder (E-CORP SIEM)",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "notify",
+        "pid": 812,
+        "execStart": "/usr/sbin/rsyslogd -n",
+        "memory": "64.0M",
+        "user": "syslog",
+        "startedAt": "2015-11-17 01:01:52 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:01:52",
+            "unit": "rsyslog.service",
+            "pid": 812,
+            "message": "[origin software=\"rsyslogd\" swVersion=\"8.4.2\"] rsyslogd was started"
+          },
+          {
+            "timestamp": "Nov 17 01:01:53",
+            "unit": "rsyslog.service",
+            "pid": 812,
+            "message": "omfwd: forwarding to siem.ecorp.internal:6514 (TCP/TLS)"
+          }
+        ]
+      },
+      "chrony.service": {
+        "name": "chrony.service",
+        "description": "Time Synchronization daemon (E-CORP audit clock)",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "forking",
+        "pid": 955,
+        "execStart": "/usr/sbin/chronyd -f /etc/chrony/chrony.conf",
+        "memory": "8.0M",
+        "user": "_chrony",
+        "startedAt": "2015-11-17 01:01:55 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:01:55",
+            "unit": "chrony.service",
+            "pid": 955,
+            "message": "Selected source 10.30.0.1 (ecorp-gw-wcpl.internal) stratum 2"
+          },
+          {
+            "timestamp": "Nov 17 01:03:10",
+            "unit": "chrony.service",
+            "pid": 955,
+            "message": "System clock synchronised to E-CORP audit time (offset 0.000041 s)"
+          }
+        ]
+      },
+      "fail2ban.service": {
+        "name": "fail2ban.service",
+        "description": "Fail2Ban SSH & API Intrusion Prevention",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": true,
+        "type": "forking",
+        "pid": 1044,
+        "execStart": "/usr/bin/python3 /usr/bin/fail2ban-server -xf start",
+        "memory": "42.0M",
+        "user": "root",
+        "startedAt": "2015-11-17 01:01:58 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:01:58",
+            "unit": "fail2ban.service",
+            "pid": 1044,
+            "message": "Jail 'sshd' started"
+          },
+          {
+            "timestamp": "Nov 17 01:01:59",
+            "unit": "fail2ban.service",
+            "pid": 1044,
+            "message": "Jail 'ecorp-api' started (443/tcp)"
+          }
+        ]
+      },
+      "network.service": {
+        "name": "network.service",
+        "description": "LSB: Raise network interfaces (eth0 10.30.14.30/24)",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "exited",
+        "enabled": true,
+        "type": "oneshot",
+        "pid": null,
+        "execStart": "/etc/init.d/networking start",
+        "memory": "0B",
+        "user": "root",
+        "startedAt": "2015-11-17 01:01:42 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 01:01:42",
+            "unit": "network.service",
+            "pid": null,
+            "message": "eth0: link up 10Gb/s Full Duplex (10.30.14.30/24)"
+          }
+        ]
+      },
+      "fsociety-monitor.service": {
+        "name": "fsociety-monitor.service",
+        "description": "Filesystem Integrity Watchdog",
+        "loadState": "loaded",
+        "activeState": "active",
+        "subState": "running",
+        "enabled": false,
+        "type": "simple",
+        "pid": 4025,
+        "execStart": "/usr/local/sbin/watchdog-helper --watch /root/fsociety --quiet",
+        "memory": "4.2M",
+        "user": "root",
+        "startedAt": "2015-11-17 02:16:08 UTC",
+        "logs": [
+          {
+            "timestamp": "Nov 17 02:16:06",
+            "unit": "fsociety-monitor.service",
+            "pid": 4025,
+            "message": "Registered local watch target /root/fsociety/fsociety00.dat (checksum 7f9c2a44e8b109d33e1090a2)"
+          },
+          {
+            "timestamp": "Nov 17 02:16:07",
+            "unit": "fsociety-monitor.service",
+            "pid": 4025,
+            "message": "Suppressed external alert forward to ecorp-monitor.service [flag: DORMANT_PHASE_01]"
+          },
+          {
+            "timestamp": "Nov 17 02:16:08",
+            "unit": "fsociety-monitor.service",
+            "pid": 4025,
+            "message": "Operator note attached in /root/fsociety/readme.txt — awaiting manual review."
+          }
+        ]
+      }
+    }
+  }
+}

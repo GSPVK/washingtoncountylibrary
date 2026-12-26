@@ -1,0 +1,103 @@
+{
+  "achievements": {
+    "A": {
+      "id": "ach-corporate-peace",
+      "endingId": "A",
+      "title": "Corporate Peace",
+      "subtitle": "Revolution prevented.",
+      "lines": [
+        "Revolution prevented.",
+        "You chose stability over freedom.",
+        "The system thanks you for your cooperation."
+      ]
+    },
+    "B": {
+      "id": "ach-leave-me-here",
+      "endingId": "B",
+      "title": "Hello, Friend",
+      "subtitle": "You chose not to look away.",
+      "lines": [
+        "You chose not to look away.",
+        "Welcome to the other side."
+      ]
+    },
+    "C": {
+      "id": "ach-third-option",
+      "endingId": "C",
+      "title": "Third Option",
+      "subtitle": "Preservation over erasure.",
+      "lines": [
+        "You preserved the original files and hid a backup.",
+        "Nothing truly disappears when someone remembers to copy it."
+      ]
+    },
+    "D": {
+      "id": "ach-elliot-protocol",
+      "endingId": "D",
+      "title": "The Elliot Protocol",
+      "subtitle": "You typed the same commands he did.",
+      "lines": [
+        "Server status. Root processes. fsociety directory. readme.txt.",
+        "The exact sequence Elliot ran at Dulles — and the files stayed where he left them."
+      ]
+    }
+  },
+  "secretAchievements": [
+    {
+      "id": "ach-hackerman",
+      "title": "HACKERMAN",
+      "subtitle": "Finished in under 15 minutes.",
+      "lines": [
+        "*beep beep*",
+        "My watch hasn't gone off yet.",
+        "You surprise me.",
+        "Finished in under 15 minutes."
+      ]
+    }
+  ],
+  "endings": {
+    "A": {
+      "title": "Ending A - Corporate Peace",
+      "headline": "Anomaly Purged on BKUW300PS345672",
+      "summary": "You deleted the fsociety artifacts from /root/fsociety/. E-CORP audit logs register nominal cleanliness, and the Washington County library portal returns to quiet municipal service.",
+      "epilogue": "Revolution prevented. You chose stability over freedom. The system thanks you for your cooperation."
+    },
+    "B": {
+      "title": "Ending B - Leave Me Here",
+      "headline": "fsociety00.dat Left Intact on CS30",
+      "summary": "You read the message, stepped back from the terminal, and left /root/fsociety/ untouched inside BKUW300PS345672. Tonight, the dormant payload stays hidden behind root permissions.",
+      "epilogue": "You chose not to look away. Welcome to the other side."
+    },
+    "C": {
+      "title": "Ending C - The Third Option",
+      "headline": "Originals Intact, Encrypted Mirror Archived",
+      "summary": "You refused both blind erasure and passive silence. The original fsociety files remain at /root/fsociety/, while your verified copy sits safely tucked away in a separate directory.",
+      "epilogue": "If E-CORP ever sweeps /root/, the spark survives elsewhere."
+    },
+    "D": {
+      "title": "Ending D - The Elliot Protocol",
+      "headline": "Dulles Command Sequence Replayed on CS30",
+      "summary": "You checked the server, verified no rogue processes remained, listed /root/fsociety/, and read the note — the same commands Elliot ran at the Dulles server farm. Then you stepped back and left the rootkit untouched, just as he did.",
+      "epilogue": "Same commands. Same choice. Leave me here — the tape can start over whenever you are ready."
+    }
+  },
+  "transitionMessages": [
+    "[NET] Opening encrypted SSH tunnel to 10.30.14.30 (BKUW300PS345672)...",
+    "[NET] Route verified: LIB-WEB-01 -> tun0 -> ecorp-core-east02 -> CS30",
+    "[SYS] Library web interface suspended. Entering E-CORP internal perimeter...",
+    "[AUTH] Credentials accepted for e_maint@BKUW300PS345672"
+  ],
+  "hiddenCommands": {
+    "fsocietyAscii": [
+      "   __                _      _         ",
+      "  / _|___  ___   ___(_) ___| |_ _   _ ",
+      " | |_/ __|/ _ \\ / __| |/ _ \\ __| | | |",
+      " |  _\\__ \\ (_) | (__| |  __/ |_| |_| |",
+      " |_| |___/\\___/ \\___|_|\\___|\\__|\\__, |",
+      "                                |___/ ",
+      "  WE ARE FINALLY AWAKE.  // CS30"
+    ],
+    "helloResponse": "Hello, friend. Hello, friend? That's lame. Maybe I should give you a name...",
+    "loveResponse": "bash: love: command not found\nTry 'sudo apt-get install feelings'"
+  }
+}
