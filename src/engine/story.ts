@@ -16,7 +16,31 @@ export const ALL_ACHIEVEMENTS: Achievement[] = [
 ];
 
 export const HACKERMAN_ACHIEVEMENT_ID = 'ach-hackerman';
+export const GHOST_ACHIEVEMENT_ID = 'ach-ghost-in-the-wire';
 export const HACKERMAN_TIME_LIMIT_MS = 15 * 60 * 1000;
+
+export function unlockAchievement(state: GameState, achievementId: string): GameState {
+  if (state.unlockedAchievements.includes(achievementId)) return state;
+  const unlocked = [...state.unlockedAchievements, achievementId];
+  if (!state.activeToastId) {
+    return {
+      ...state,
+      unlockedAchievements: unlocked,
+      activeToastId: achievementId,
+    };
+  }
+  if (state.pendingToastIds.includes(achievementId)) {
+    return {
+      ...state,
+      unlockedAchievements: unlocked,
+    };
+  }
+  return {
+    ...state,
+    unlockedAchievements: unlocked,
+    pendingToastIds: [...state.pendingToastIds, achievementId],
+  };
+}
 
 export const ENDINGS = storyData.endings as Record<
   Exclude<EndingId, null>,
@@ -99,6 +123,8 @@ export function applyEnding(
   now: number = Date.now()
 ): GameState {
   const ach = ACHIEVEMENTS[endingId];
+  const stealthMonitorSilenced =
+    Boolean(state.canonical.stealthMonitorSilenced) || isFsocietyMonitorStopped(state);
   const earnedIds: string[] = [ach.id];
   const runStartedAt =
     typeof state.runStartedAt === 'number' && Number.isFinite(state.runStartedAt)
@@ -108,19 +134,23 @@ export function applyEnding(
   if (elapsedMs >= 0 && elapsedMs < HACKERMAN_TIME_LIMIT_MS) {
     earnedIds.push(HACKERMAN_ACHIEVEMENT_ID);
   }
+  if (stealthMonitorSilenced) {
+    earnedIds.push(GHOST_ACHIEVEMENT_ID);
+  }
   const newlyUnlocked = earnedIds.filter((id) => !state.unlockedAchievements.includes(id));
   const unlocked = [...state.unlockedAchievements, ...newlyUnlocked];
   const [firstToastId, ...queuedToastIds] = newlyUnlocked;
-  const stealthMonitorSilenced =
-    Boolean(state.canonical.stealthMonitorSilenced) || isFsocietyMonitorStopped(state);
 
   return {
     ...state,
     ending: endingId,
     endingModalDismissed: false,
     unlockedAchievements: unlocked,
-    activeToastId: firstToastId ?? null,
-    pendingToastIds: queuedToastIds,
+    activeToastId: firstToastId ?? state.activeToastId ?? null,
+    pendingToastIds:
+      firstToastId !== undefined
+        ? [...queuedToastIds, ...state.pendingToastIds.filter((id) => !queuedToastIds.includes(id))]
+        : state.pendingToastIds,
     canonical: {
       ...state.canonical,
       stealthMonitorSilenced,

@@ -77,6 +77,8 @@ const LEGACY_GSPVK_MUSIC_CONTENT_OLD_BANNER =
   '===================================\n—————HAPPY NEW YEAR!!!—————\n===================================\n\n[1] https://youtu.be/OFIbd-Cwiao?si=6xGyGoT7aqFh8YEq\n\n[2] https://youtu.be/0MKomCQ_KSA?si=qAEDU4hke1MAe-wz\n\n[3] https://youtu.be/xhYMA9ebUzs?si=yUx0cOra4MlskCU5\n\n[4] https://www.youtube.com/watch?v=eQtk1dbnZHo\n\n===================================\n';
 const LEGACY_GSPVK_VIDEOS_CONTENT_OLD_BANNER =
   '===================================\n—————HAPPY NEW YEAR!!!—————\n===================================\n\n[1] https://youtu.be/1IlHE4XCdOA?si=VtLbHC0pvfvf1x1A\n\n[2] https://youtu.be/TOwJ3z0Mhs8?si=ZEUiJxtcAISZP1Ep\n\n[3] https://youtu.be/UVE4StUbSzs?si=wwdLPA0_nPIUzQ7e\n\n[4] https://youtu.be/trK8ZP_4lo4?si=AB0E4oFn2Wm6NOq_\n\n[5] https://youtu.be/WZzrXQ6-7GM?si=3wJbrxWkkW7hitBb\n\n[6] https://youtu.be/VlTIbCgpIKE?si=3E537vRA-spSal9F&t=129\n\n===================================\n';
+const LEGACY_GSPVK_VIDEOS_CONTENT_BANNER_V2 =
+  '===================================\n—————————HAPPY NEW YEAR!!!—————————\n===================================\n\n[1] https://youtu.be/1IlHE4XCdOA?si=VtLbHC0pvfvf1x1A\n\n[2] https://youtu.be/TOwJ3z0Mhs8?si=ZEUiJxtcAISZP1Ep\n\n[3] https://youtu.be/UVE4StUbSzs?si=wwdLPA0_nPIUzQ7e\n\n[4] https://youtu.be/trK8ZP_4lo4?si=AB0E4oFn2Wm6NOq_\n\n[5] https://youtu.be/WZzrXQ6-7GM?si=3wJbrxWkkW7hitBb\n\n[6] https://youtu.be/VlTIbCgpIKE?si=3E537vRA-spSal9F&t=129\n\n===================================\n';
 
 /** Adds newly shipped default service units to older saves without overwriting existing ones. */
 export function mergeDefaultServices(
@@ -245,6 +247,9 @@ export function createInitialGameState(
     },
     transitionPhase: 'idle',
     matrixActive: false,
+    snowActive: false,
+    garlandActive: false,
+    robotArtInvocationCount: 0,
     ending: null,
     endingModalDismissed: false,
     runStartedAt: null,
@@ -393,6 +398,7 @@ export function loadGameState(
             LEGACY_GSPVK_VIDEOS_CONTENT_UNNUMBERED,
             LEGACY_GSPVK_VIDEOS_CONTENT_NUMBERED,
             LEGACY_GSPVK_VIDEOS_CONTENT_OLD_BANNER,
+            LEGACY_GSPVK_VIDEOS_CONTENT_BANNER_V2,
           ],
         ],
       ];

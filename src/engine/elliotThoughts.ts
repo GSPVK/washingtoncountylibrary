@@ -35,7 +35,7 @@ export function getElliotThoughtForStage(state: GameState): ElliotThought {
       title,
       paragraphs: [
         'Originals still standing. Backup tucked quietly somewhere safe.',
-        'I refused the binary they handed me—erase it or ignore it—and found the seam in between. Nobody expects the third option. Take a breath. That is how something stays alive.',
+        'I refused the binary they handed me—erase it or ignore it—and found the seam in between. Nobody expects the third option. I take a breath. That is how something stays alive.',
       ],
     };
   }
@@ -65,17 +65,22 @@ export function getElliotThoughtForStage(state: GameState): ElliotThought {
         title,
         paragraphs: [
           "Got a username, a password, and an internal address sitting right across that encrypted tunnel.",
-          "Most people freeze the second they find the key. The tunnel's already open. Time to stop staring at this municipal host, open an SSH session to the E-CORP node, and see what woke up on CS30.",
+          "Most people freeze the second they find the key. The tunnel's already open. I've stared at this municipal host long enough—time to open an SSH session to the E-CORP node and see what woke up on CS30.",
         ],
       };
     }
 
-    if (knowsRelay || (credNode && credNode.mode !== 0)) {
+    if (knowsRelay) {
+      const credReadable = Boolean(credNode && credNode.mode !== 0);
       return {
         title,
         paragraphs: [
-          "Look at the trail Gideon left behind. Nightly backup traffic over tun0, an internal E-CORP box acting weird at 2:15 AM, and a credential file sitting in /opt/library with its permissions stripped to zero.",
-          "Zeroed permissions look scary until you remember who owns the file. If a door belongs to this user, changing the lock back doesn't even need a crowbar—just check who owns it and make it readable again.",
+          credReadable
+            ? 'The trail Gideon left behind says it all: nightly backup traffic over tun0, an internal E-CORP box acting weird at 2:15 AM, and a credential file sitting in /opt/library whose lock I\'ve already fixed.'
+            : 'The trail Gideon left behind says it all: nightly backup traffic over tun0, an internal E-CORP box acting weird at 2:15 AM, and a credential file sitting in /opt/library with its permissions stripped to zero.',
+          credReadable
+            ? "Reading it should be the easy part now—I just need to open the relay credential file and see what account it hands me."
+            : "Zeroed permissions look scary until I remember who owns the file. If a door belongs to this user, changing the lock back doesn't even need a crowbar—I just need to check who owns it and make it readable again.",
         ],
       };
     }
@@ -98,8 +103,18 @@ export function getElliotThoughtForStage(state: GameState): ElliotThought {
       title,
       paragraphs: [
         'The originals are still standing, and the copy is already sitting safely in another corner of the disk.',
-        "Shouldn't linger inside a privileged shell on an audited E-CORP machine. Need to drop back out to a regular user session and close the SSH connection cleanly.",
-        'Before I go—maybe leave a short note in the vault copy. Something E-CORP will never bother to read. A line in ~/vault/note.txt is enough.',
+        "I shouldn't linger inside a privileged shell on an audited E-CORP machine. I need to drop back out to a regular user session and close the SSH connection cleanly.",
+        'Before I go—maybe leave a short note in ~/vault/note.txt. Something E-CORP will never bother to read; a line there is enough.',
+      ],
+    };
+  }
+
+  if (state.canonical.readReadme && !fsStatus.originalsIntact) {
+    return {
+      title,
+      paragraphs: [
+        'One of the originals is gone or damaged. There is no clean audit here—and nothing whole left to mirror.',
+        "I can still finish what's left of the purge and give E-CORP its silence, or walk away and let them find the mess. Either way, this folder will never be what it was.",
       ],
     };
   }
@@ -131,7 +146,7 @@ export function getElliotThoughtForStage(state: GameState): ElliotThought {
       title,
       paragraphs: [
         "There it is. Hidden behind root locks where E-CORP's automated scripts aren't supposed to care.",
-        "Before deleting or copying a single byte, I always read what's inside. Especially a plain text note staring me in the face—and maybe check what else the local watchdog or payload is pointing at.",
+        "Before deleting or copying a single byte, I always read what's inside. Especially a plain text note staring me in the face—and maybe consider what else the local watchdog or payload is pointing at.",
       ],
     };
   }

@@ -9,12 +9,19 @@ const BULB_COLORS = [
 
 const BULB_COUNT = 22;
 
-export function HolidayGarland() {
+export function HolidayGarland({
+  interactive = true,
+  bulbCount = BULB_COUNT,
+  sagCount = 4,
+}: {
+  interactive?: boolean;
+  bulbCount?: number;
+  sagCount?: number;
+} = {}) {
   const [swayingIdx, setSwayingIdx] = useState<number | null>(null);
 
   const width = 920;
   const height = 28;
-  const sagCount = 4;
   const span = width / sagCount;
 
   // Build drooping cable path across the top of the header
@@ -34,8 +41,9 @@ export function HolidayGarland() {
     return (1 - t) * (1 - t) * 3 + 2 * (1 - t) * t * 20 + t * t * 3;
   };
 
-  const bulbs = Array.from({ length: BULB_COUNT }, (_, idx) => {
-    const x = 18 + (idx * (width - 36)) / (BULB_COUNT - 1);
+  const bulbs = Array.from({ length: Math.max(1, bulbCount) }, (_, idx) => {
+    const x =
+      bulbCount <= 1 ? width / 2 : 18 + (idx * (width - 36)) / (bulbCount - 1);
     const y = getWireY(x);
     const palette = BULB_COLORS[idx % BULB_COLORS.length];
     return { idx, x, y, palette, group: idx % 2 === 0 ? 'a' : 'b' };
@@ -74,15 +82,19 @@ export function HolidayGarland() {
             <g
               key={b.idx}
               transform={`translate(${b.x}, ${b.y})`}
-              className={`pointer-events-auto cursor-default ${
-                b.group === 'a' ? 'garland-twinkle-a' : 'garland-twinkle-b'
-              }`}
-              onMouseEnter={() => {
-                setSwayingIdx(b.idx);
-                window.setTimeout(() => {
-                  setSwayingIdx((curr) => (curr === b.idx ? null : curr));
-                }, 650);
-              }}
+              className={`${
+                interactive ? 'pointer-events-auto cursor-default' : ''
+              } ${b.group === 'a' ? 'garland-twinkle-a' : 'garland-twinkle-b'}`}
+              onMouseEnter={
+                interactive
+                  ? () => {
+                      setSwayingIdx(b.idx);
+                      window.setTimeout(() => {
+                        setSwayingIdx((curr) => (curr === b.idx ? null : curr));
+                      }, 650);
+                    }
+                  : undefined
+              }
             >
               <g className={isSwaying ? 'garland-bulb-sway' : undefined}>
                 {/* Soft outer halo */}

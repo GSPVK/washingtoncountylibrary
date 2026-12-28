@@ -257,7 +257,7 @@ export function resolveCatalogSearch(
       } else if (state.ending === 'B') {
         secondaryLines.push('Still sleeping behind root permissions.');
       } else if (state.ending === 'C') {
-        secondaryLines.push('Originals intact. Mirror preserved beyond the fence.');
+        secondaryLines.push('Originals intact. Verified mirror preserved beyond the fence.');
       } else if (state.ending === 'D') {
         secondaryLines.push('Same commands as Elliot. Same silence in the machine.');
       }

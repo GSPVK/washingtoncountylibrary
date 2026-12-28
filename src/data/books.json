@@ -13,7 +13,7 @@
       "staffPick": true,
       "staffReviewer": "E. Alderson, Volunteer Cataloger",
       "description": "An examination of symbols, signs, and how mediated systems gradually replace the physical world they claim to represent.",
-      "quote": "The simulacrum is never that which conceals the truth—it is the truth which conceals that there is none."
+      "quote": "Give a man a gun and he can rob a bank, but give a man a bank, and he can rob the world."
     },
     {
       "id": "bk-102",
@@ -28,7 +28,7 @@
       "staffPick": true,
       "staffReviewer": "G. Moss, Regional IT Liaison",
       "description": "A true account of tracking an unauthorized intruder through early university and defense networks starting from a 75-cent accounting discrepancy.",
-      "quote": "A quiet discrepancy in an ordinary log file is rarely an accident; someone simply hoped nobody was reading."
+      "quote": "Maybe it's not about avoiding the crash. But it's about setting a break point to find the flaw in the code, fix it, and carry on until you hit the next flaw, the quest to keep going... to always fight for footing."
     },
     {
       "id": "bk-103",
@@ -43,7 +43,7 @@
       "staffPick": true,
       "staffReviewer": "M. Trent, Reference Desk",
       "description": "An isolated narrator rejects the tidy arithmetic of modern society and retreats into his own subterranean monologue.",
-      "quote": "I am a sick man... I am a spiteful man. Yet there is no comfort in pretending the system above is healthy.",
+      "quote": "We break, but we keep going. And that is not a fault! It's what makes us!",
       "librarianNote": "Checked out repeatedly by evening volunteer catalogers; binding worn around chapter II."
     },
     {
@@ -60,7 +60,7 @@
       "lastCheckedOut": "Never returned",
       "borrower": "[REDACTED]",
       "description": "A cautionary novel of institutional memory, rewritten records, and quiet rebellion inside an omnipresent administrative apparatus.",
-      "quote": "Who controls the past controls the future: who controls the present controls the past."
+      "quote": "You're only seeing what's in front of you. You're not seeing what's above you."
     },
     {
       "id": "bk-105",
@@ -75,7 +75,7 @@
       "staffPick": true,
       "staffReviewer": "D. Romero, Circulation",
       "description": "A dark satire examining behavioral conditioning, free will, and what remains of a person when choice is engineered away.",
-      "quote": "When a man cannot choose, he ceases to be a man—no matter how peaceful the street looks from above."
+      "quote": "The bug forces the software to adapt, evolve into something new because of it. Work around it or work through it. No matter what, it changes. It becomes something new. The next version. The inevitable upgrade."
     },
     {
       "id": "bk-106",
@@ -89,7 +89,7 @@
       "popular": true,
       "staffPick": false,
       "description": "Case studies showing how human trust, routine administrative habits, and overlooked memos outweigh technical locks.",
-      "quote": "Security fails most often not at the firewall, but on the sticky note beneath a trusted keyboard."
+      "quote": "The only way to patch a vulnerability is by exposing it first. The flip side being that exposing the vulnerability leaves you open for an exploit."
     },
     {
       "id": "bk-107",
@@ -103,7 +103,7 @@
       "popular": false,
       "staffPick": false,
       "description": "In a world where books are erased to preserve comfort, quiet keepers memorize pages so nothing essential vanishes.",
-      "quote": "Leave it where it is—sometimes the bravest act is refusing to erase a fragile record."
+      "quote": "I do see the beauty in the rules. The invisible code of chaos hiding behind the menacing face of order."
     },
     {
       "id": "bk-108",
@@ -117,76 +117,82 @@
       "popular": false,
       "staffPick": false,
       "description": "Classic guide to shell pipelines, file permissions, and small composable tools for managing multi-user systems.",
-      "quote": "Every file carries its own boundary; know who owns it before you decide what to keep."
+      "quote": "Look in the mirror. That’s the only person you should ever worry about."
     }
   ],
   "literaryQuotes": [
     {
       "rank": 1,
-      "quote": "Hello, friend. That's lame—maybe I should give you a real name, but that's a slippery slope inside an archive.",
-      "source": "Anonymous Marginalia, Washington County Zine Collection",
-      "duration": "0:18"
+      "quote": "The bug forces the software to adapt, evolve into something new because of it. Work around it or work through it. No matter what, it changes. It becomes something new. The next version. The inevitable upgrade.",
+      "source": "V. Pelevin",
+      "duration": "0:24"
     },
     {
       "rank": 2,
-      "quote": "Control can sometimes be an illusion. But sometimes you need an illusion to get through the afternoon shift.",
-      "source": "E. Alderson, Volunteer Reading Notes",
-      "duration": "0:15"
+      "quote": "Maybe it's not about avoiding the crash. But it's about setting a break point to find the flaw in the code, fix it, and carry on until you hit the next flaw, the quest to keep going... to always fight for footing.",
+      "source": "C. Bukowski",
+      "duration": "0:26"
     },
     {
       "rank": 3,
-      "quote": "The simulacrum is never that which conceals the truth—it is the truth which conceals that there is none.",
-      "source": "Jean Baudrillard, Simulacra and Simulation (1981)",
-      "duration": "0:20"
-    },
-    {
-      "rank": 4,
-      "quote": "Who controls the past controls the future: who controls the present controls the past.",
-      "source": "George Orwell, 1984 (1949)",
-      "duration": "0:14"
-    },
-    {
-      "rank": 5,
-      "quote": "When a man cannot choose, he ceases to be a man.",
-      "source": "Anthony Burgess, A Clockwork Orange (1962)",
+      "quote": "We break, but we keep going. And that is not a fault! It's what makes us!",
+      "source": "E. Hemingway",
       "duration": "0:16"
     },
     {
+      "rank": 4,
+      "quote": "Give a man a gun and he can rob a bank, but give a man a bank, and he can rob the world.",
+      "source": "G. Orwell",
+      "duration": "0:12"
+    },
+    {
+      "rank": 5,
+      "quote": "You're only seeing what's in front of you. You're not seeing what's above you.",
+      "source": "F. Kafka",
+      "duration": "0:15"
+    },
+    {
       "rank": 6,
-      "quote": "An invisible empire of paper debt looks permanent until someone pulls the ledger out from under it.",
-      "source": "A. Price, Municipal Economics Lecture (2008)",
-      "duration": "0:19"
+      "quote": "The only way to patch a vulnerability is by exposing it first. The flip side being that exposing the vulnerability leaves you open for an exploit.",
+      "source": "W. Gibson",
+      "duration": "0:20"
     },
     {
       "rank": 7,
-      "quote": "A quiet discrepancy in an ordinary log file is rarely an accident.",
-      "source": "Clifford Stoll, The Cuckoo's Egg (1989)",
-      "duration": "0:17"
+      "quote": "I do see the beauty in the rules. The invisible code of chaos hiding behind the menacing face of order.",
+      "source": "J. L. Borges",
+      "duration": "0:19"
     },
     {
       "rank": 8,
-      "quote": "They don't burn books anymore; they simply migrate the catalog and delete the index.",
-      "source": "Washington County Librarians Guild Newsletter (Autumn Archive)",
-      "duration": "0:21"
+      "quote": "Look in the mirror. That’s the only person you should ever worry about.",
+      "source": "Fdr Vastoevsky",
+      "duration": "0:13"
     },
     {
       "rank": 9,
-      "quote": "I am a sick man... I am a spiteful man.",
-      "source": "Fdr Vastoevsky, Notes from Underground (1864)",
+      "quote": "I'm okay with it being awkward between us.",
+      "source": "Ray Gospedinsky",
       "duration": "0:14"
     },
     {
       "rank": 10,
-      "quote": "Leave me here. Some things aren't meant to be cleaned up before midnight.",
-      "source": "Unattributed Note, Rare Books Reading Room",
-      "duration": "0:22"
+      "quote": "Angela: \"You're gonna be okay.\" Elliot: \"I think I'm pretty fuckin' far from okay.\"",
+      "source": "F.G.E.Whatter",
+      "duration": "0:18"
+    },
+    {
+      "rank": 11,
+      "quote": "How do I take off a mask when it stops being a mask? When it’s as much a part of me as I am?",
+      "source": "L. Carroll, Alisa In Wonderland",
+      "duration": "0:19"
     }
   ],
   "news": [
     {
       "id": "news-holiday",
       "isNew": true,
-      "date": "December 26",
+      "date": "December 31",
       "author": "Washington County Library Staff & Board",
       "title": "Season's Greetings & Happy New Year to Our Readers!",
       "summary": "Warm wishes from all of us at the Main Branch as we head into the coming New Year. Stop by for hot cocoa reading lists, extended winter checkout periods, and festive displays.",
@@ -196,6 +202,45 @@
         "As the days grow shorter and snow settles along Oak Street, our Main Branch remains open for cozy reading, free computer access, and seasonal displays compiled by staff members from every department.",
         "Please note that standard holiday borrowing extensions apply automatically to circulating fiction and archival paperbacks checked out through the end of the season. Return drops outside the front portico remain accessible around the clock.",
         "Thank you for visiting, borrowing, and keeping our community library lively all year long. We look forward to welcoming you back in the New Year — without further interruption - let's celebrate and read some books!"
+      ]
+    },
+    {
+      "id": "news-christmas",
+      "date": "December 25",
+      "author": "Washington County Library Staff & Board",
+      "title": "Merry Christmas from Washington County Public Library!",
+      "summary": "Warm Christmas wishes to every reader and family in Washington County. Thank you for sharing another year of stories with us at the Main Branch.",
+      "body": "The staff and volunteers of Washington County Public Library wish you and your loved ones a Merry Christmas filled with peace, warmth, and good books. From everyone at the Main Branch on Oak Street — thank you for being part of our library community this year.",
+      "paragraphs": [
+        "The staff and volunteers of Washington County Public Library wish you and your loved ones a Merry Christmas!",
+        "Whether you are spending the holiday curled up with a favorite novel, sharing stories with family, or stopping by to check your email and pick up a book for the long winter evening, our Main Branch is grateful to be part of your traditions.",
+        "From everyone at the library on Oak Street: thank you for reading with us, learning with us, and keeping our community warm all year long. Have a peaceful and joyful Christmas."
+      ]
+    },
+    {
+      "id": "news-holiday-sale",
+      "date": "December 18",
+      "author": "Washington County Library Staff & Board",
+      "title": "Holiday Special: Garfield Books on Sale & LEGO Harry Potter Gift Sets Arrived!",
+      "summary": "Give the gift of reading this Christmas! Garfield books are now on sale at the Main Branch, and new LEGO Harry Potter gift sets have just arrived — a little holiday magic for your favorite wizard.",
+      "body": "Looking for a last-minute holiday gift? Our Friends of the Library table is offering Garfield books at a special holiday discount — make a child's Christmas brighter with a book they'll love! We've also received a fresh shipment of LEGO Harry Potter gift sets, perfect for the young wizards and builders on your list.",
+      "paragraphs": [
+        "Give the gift of reading this Christmas! Garfield books are on sale now at the Main Branch — a perfect present to make a child's holiday brighter.",
+        "Just in time for gift-giving season, new LEGO Harry Potter gift sets have arrived at the library. Stop by the front display near the circulation desk and pick up a set for your favorite wizard on your list.",
+        "Holiday sale pricing and gift sets are available while supplies last. Thank you for supporting the library and sharing the joy of books with the children in our community!"
+      ]
+    },
+    {
+      "id": "news-car-quiz",
+      "date": "December 3",
+      "author": "Washington County Library Board & Community Partnerships",
+      "title": "Community Spotlight: Auto Market Quiz & Classic Car Trivia Challenge!",
+      "summary": "Thanks to a seasonal sponsorship from Oak Street Auto Market, WCPL invites patrons to test their eye for vintage Eastern European imports in our new online photo quiz.",
+      "body": "In partnership with Oak Street Auto Market — proud sponsor of our winter reading guides and automotive manual shelf — we are pleased to present a lighthearted 5-question photo quiz celebrating classic Lada sedans and hatchbacks. Think you can tell a 2103 from a 2106? Give it a try!",
+      "paragraphs": [
+        "Despite ongoing municipal budget tightening across Washington County, community sponsors continue to help keep our catalog terminals and special collections open. This December, we teamed up with the folks down at Oak Street Auto Market to bring a bit of lighthearted trivia to the portal.",
+        "Along with refreshing our Reference Desk shelf of vintage automotive repair manuals and back-issue motoring magazines, our sponsor contributed a short five-question photo challenge focused on classic Eastern European imports: Lada models from the 1970s and 1980s.",
+        "Whether you're a seasoned mechanic, a classic-car spotter, or just taking a study break between chapters, visit the red \"Quiz!\" link at the top of the page to see how many models you can identify. No library card required — just sharp eyes and bragging rights!"
       ]
     },
     {
@@ -209,19 +254,6 @@
         "Following our overnight hosting cutover on November 17, our primary web and catalog host (LIB-WEB-01) operates under E-CORP Enterprise Solutions municipal hosting. All public catalog terminals and reference search indices remain online without interruption.",
         "Overnight maintenance transferred static web assets, circulation logs, and nightly backup jobs to regional hosting infrastructure connected via site-to-site tunnel. Library patrons should experience no changes when browsing the Online Public Access Catalog.",
         "Staff members requiring catalog updates or circulation adjustments should sign in through the Staff Administration Portal."
-      ]
-    },
-    {
-      "id": "news-2",
-      "date": "November 12 (Archived)",
-      "author": "Margaret Trent, Reference & Periodicals Lead",
-      "title": "Winter Reading Program & Top 10 Literary Quotes Feature",
-      "summary": "Explore our curated audio-visual showcase of enduring literary passages, compiled by reference staff and community volunteers.",
-      "body": "Stop by the second floor reading room or stream our local Top 10 Literary Quotes presentation directly from the portal sidebar. Special thanks to volunteer cataloger E. Alderson for digitizing archival marginalia.",
-      "paragraphs": [
-        "Stop by the second floor reading room or browse our local Top 10 Literary Quotes presentation directly from the portal sidebar.",
-        "This season's compilation pairs twentieth-century speculative fiction, nineteenth-century philosophical prose, and selected passages recovered from Washington County's zine and small-press archive.",
-        "Special thanks to volunteer cataloger E. Alderson for assisting with archival marginalia indexing during evening digitization hours."
       ]
     },
     {

@@ -88,6 +88,11 @@ export function AchievementToast({ achievementId, onDismiss }: AchievementToastP
         >
           {ach.title}
         </div>
+        {ach.subtitle && (
+          <div className="mt-1.5 text-[11px] font-bold leading-snug text-[#ffb4aa]">
+            {ach.subtitle}
+          </div>
+        )}
         <div className="mt-2 space-y-0.5 text-[11px] leading-snug text-[#ff9f95]">
           {ach.lines.map((line, i) => (
             <p key={i} className="m-0">

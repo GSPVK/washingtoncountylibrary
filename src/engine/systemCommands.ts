@@ -66,6 +66,8 @@ export const PUBLIC_COMMANDS_BIN_MAP: Record<string, string> = {
   journalctl: '/bin/journalctl',
   ip: '/sbin/ip',
   netstat: '/bin/netstat',
+  iptables: '/sbin/iptables',
+  'iptables-save': '/sbin/iptables-save',
   iftop: '/usr/sbin/iftop',
   nload: '/usr/bin/nload',
   ping: '/bin/ping',
@@ -782,7 +784,10 @@ function trackFileInspectionClues(
   if (absPath === '/opt/library/backup.conf') {
     acc.clues.push('lib-backup-conf');
   }
-  if (absPath === '/opt/library/ecorp_relay.cred') {
+  if (
+    absPath === '/opt/library/ecorp_relay.cred' ||
+    absPath === '/var/log/wcpl-sync.log'
+  ) {
     acc.clues.push('lib-ssh-creds');
   }
   if (absPath === '/var/log/auth.log' || absPath === '/var/log/syslog') {
@@ -1063,6 +1068,8 @@ export function buildStructuredHelpLines(): Array<{ kind: TerminalLine['kind']; 
     c('iftop', 'Live bandwidth monitor by connection flow'),
     c('nload', 'Live incoming/outgoing network traffic graphs'),
     c('ping [-c N] <host>', 'Send live ICMP echo requests'),
+    c('iptables [-L|-S] [-t filter|nat]', 'Inspect firewall rules (read-only)'),
+    c('iptables-save [-t table]', 'Dump firewall rules in restore format'),
     c('whois <domain>', 'Query domain registration info'),
     c('traceroute <host>', 'Trace network path to target host'),
     c('crontab -l', 'Display scheduled cron jobs'),

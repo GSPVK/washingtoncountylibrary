@@ -84,7 +84,8 @@ export function detectNotFoundPath(
       normalizedHash === '#/admin' ||
       normalizedHash === '#/' ||
       normalizedHash === '#/guestbook' ||
-      normalizedHash === '#/it-dept'
+      normalizedHash === '#/it-dept' ||
+      normalizedHash === '#/quiz'
     ) {
       return null;
     }
@@ -136,13 +137,14 @@ export function detectNotFoundPath(
   return cleanPath;
 }
 
-export function detectHashSection(hash?: string): 'guestbook' | 'it-dept' | null {
+export function detectHashSection(hash?: string): 'guestbook' | 'it-dept' | 'quiz' | null {
   const currentHash =
     (hash ?? (typeof window !== 'undefined' ? window.location.hash : ''))
       .trim()
       .toLowerCase();
   if (currentHash === '#/guestbook') return 'guestbook';
   if (currentHash === '#/it-dept') return 'it-dept';
+  if (currentHash === '#/quiz') return 'quiz';
   return null;
 }
 

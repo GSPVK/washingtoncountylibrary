@@ -8,7 +8,10 @@ import { SnowfallOverlay } from './components/SnowfallOverlay';
 import { TerminalWindow } from './components/TerminalWindow';
 import { VisualEffectsLayer } from './components/VisualEffectsLayer';
 import storyData from './data/story.json';
-import robotThemeUrl from '../robottheme.mp3';
+import { getSoundpadUrl, optionalAssets } from './utils/optionalAssets';
+import { pickSoundpadUrl, SOUNDPAD_REPEAT_WINDOW } from './utils/soundpad';
+
+const robotThemeUrl = optionalAssets.robotThemeUrl;
 import {
   sampleIostatBlock,
   sampleTailFollowLine,
@@ -25,7 +28,12 @@ import {
   saveGameState,
   type AchievementArchive,
 } from './engine/gameState';
-import { ALL_ACHIEVEMENTS, ENDINGS, getVaultKeepsakeNote } from './engine/story';
+import {
+  ALL_ACHIEVEMENTS,
+  ENDINGS,
+  getVaultKeepsakeNote,
+  unlockAchievement,
+} from './engine/story';
 import {
   EasterEggSearchKey,
   hasConnectedToCs30,
@@ -117,6 +125,8 @@ export default function App() {
   const [musicVolume, setMusicVolume] = useState(0.5);
   const [musicElapsed, setMusicElapsed] = useState(0);
   const musicAudioRef = useRef<HTMLAudioElement | null>(null);
+  const soundpadAudioRef = useRef<HTMLAudioElement | null>(null);
+  const soundpadRecentRef = useRef<string[]>([]);
   const musicFadeIntervalRef = useRef<number | null>(null);
   const [achievementArchive, setAchievementArchive] = useState<AchievementArchive>(() =>
     loadAchievementArchive()
@@ -171,6 +181,7 @@ export default function App() {
 
   // robottheme.mp3 starts on successful SSH connection to CS30 and loops until the ending / reset / disconnect.
   const startRobotTheme = () => {
+    if (!robotThemeUrl) return;
     cancelMusicFade();
     setMusicActive(true);
     setMusicPaused(false);
@@ -190,6 +201,59 @@ export default function App() {
         // Autoplay blocked: keep the player visible in paused state so it can be resumed manually.
         setMusicPaused(true);
       });
+    }
+  };
+
+  const playSoundpadUrl = (url: string) => {
+    let audio = soundpadAudioRef.current;
+    if (!audio) {
+      audio = new Audio();
+      soundpadAudioRef.current = audio;
+    }
+    audio.pause();
+    audio.src = url;
+    audio.loop = false;
+    audio.volume = 1;
+    try {
+      audio.currentTime = 0;
+    } catch {
+      // Ignore seek errors before metadata is ready
+    }
+    const playPromise = audio.play();
+    if (playPromise) {
+      void playPromise.catch(() => {
+        // Autoplay blocked: ignore the failed one-shot sound
+      });
+    }
+  };
+
+  const playRandomSoundpad = () => {
+    const urls = optionalAssets.soundpadUrls;
+    if (!urls || urls.length === 0) return;
+    const picked = pickSoundpadUrl(urls, soundpadRecentRef.current);
+    if (!picked) return;
+    soundpadRecentRef.current = picked.recent;
+    playSoundpadUrl(picked.url);
+  };
+
+  const playSoundpadFile = (filename: string) => {
+    const url = getSoundpadUrl(filename);
+    if (!url) return;
+    soundpadRecentRef.current = [
+      ...soundpadRecentRef.current,
+      url,
+    ].slice(-SOUNDPAD_REPEAT_WINDOW);
+    playSoundpadUrl(url);
+  };
+
+  const stopSoundpad = () => {
+    const audio = soundpadAudioRef.current;
+    if (!audio) return;
+    audio.pause();
+    try {
+      audio.currentTime = 0;
+    } catch {
+      // Ignore seek errors
     }
   };
 
@@ -482,6 +546,12 @@ export default function App() {
         appendTerminalLines([entry.text], entry.kind);
         if (idx === FEELINGS_INSTALL_OUTPUT.length - 1) {
           setFeelingsInstallActive(false);
+          // Award Dependency Missing only after the full timed output is on screen
+          setState((prev) => {
+            const next = unlockAchievement(prev, 'ach-dependency-missing');
+            stateRef.current = next;
+            return next;
+          });
         }
       }, elapsed);
       feelingsInstallTimersRef.current.push(timer);
@@ -647,6 +717,7 @@ export default function App() {
       clearPingTimers();
       clearStreamTimer();
       clearFeelingsInstallTimers();
+      stopSoundpad();
       setFeelingsInstallActive(false);
       pingRunRef.current = null;
       streamRunRef.current = null;
@@ -656,6 +727,12 @@ export default function App() {
       setActiveMonitor(null);
       setActiveNano(null);
       setActiveThought(null);
+    }
+    if (result.playSoundpad) {
+      playRandomSoundpad();
+    }
+    if (result.playSoundpadFile) {
+      playSoundpadFile(result.playSoundpadFile);
     }
     if (result.startEcorpTransition) {
       startEcorpTransitionSequence();
@@ -684,6 +761,8 @@ export default function App() {
 
   const handleResetGame = () => {
     stopRobotTheme();
+    stopSoundpad();
+    soundpadRecentRef.current = [];
     setPreviewEnding(null);
     setPreviewToastId(null);
     clearTransitionTimers();
@@ -767,16 +846,18 @@ export default function App() {
       data-transition-phase={state.transitionPhase}
       data-ending={state.ending ?? 'none'}
     >
-      <audio
-        ref={musicAudioRef}
-        src={robotThemeUrl}
-        loop
-        preload="auto"
-        aria-hidden="true"
-        onTimeUpdate={(e) => setMusicElapsed(e.currentTarget.currentTime)}
-        onPlay={() => setMusicPaused(false)}
-        onPause={() => setMusicPaused(true)}
-      />
+      {robotThemeUrl && (
+        <audio
+          ref={musicAudioRef}
+          src={robotThemeUrl}
+          loop
+          preload="auto"
+          aria-hidden="true"
+          onTimeUpdate={(e) => setMusicElapsed(e.currentTarget.currentTime)}
+          onPlay={() => setMusicPaused(false)}
+          onPause={() => setMusicPaused(true)}
+        />
+      )}
 
       {/* Gentle winter snowfall + interactive brushable ledge snowdrifts (paused while terminal covers screen) */}
       <SnowfallOverlay active={snowEnabled && !isEcorpOverlayActive && !state.consoleOpen} />
@@ -813,6 +894,8 @@ export default function App() {
                           ? `${base}#/guestbook`
                           : librarySection === 'it-dept'
                           ? `${base}#/it-dept`
+                          : librarySection === 'quiz'
+                          ? `${base}#/quiz`
                           : base
                       );
                     } catch {

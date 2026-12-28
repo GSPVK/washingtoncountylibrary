@@ -1,19 +1,44 @@
 import { useEffect, useRef } from 'react';
+import {
+  createShovelerDialogueState,
+  getShovelerThankYouLine,
+  nextShovelerLine,
+  SHOVELER_BUBBLE_DURATION_MS,
+  SHOVELER_HELPED_PAUSE_SECONDS,
+  type ShovelerSide,
+} from '../engine/shovelerDialogue';
+import { optionalAssets } from '../utils/optionalAssets';
+
+const snowshovelGif = optionalAssets.snowshovelGif;
+const snowshovelWalkPng = optionalAssets.snowshovelWalkPng;
 
 interface SnowfallOverlayProps {
   active: boolean;
 }
 
+// Shared timing: the bottom snowbank fills over this period; shovelers appear at 1.5x.
+const SNOW_BANK_FILL_SECONDS = 60;
+const SHOVELER_DELAY_SECONDS = SNOW_BANK_FILL_SECONDS * 1.5;
+const SNOW_CYCLE_PAUSE_SECONDS = 5;
+const SHOVELER_SPEED = 56;
+const SHOVELER_MAX_WIDTH = 112;
+const SHOVELER_MIN_MARGIN = 24;
+const CENTER_REVEAL_TEXT = 'Happy New Year :3';
+
 interface BgFlake {
   x: number;
   y: number;
-  r: number;
+  char: string;
+  fontSize: number;
   vy: number;
   vxBase: number;
   phase: number;
   swayAmp: number;
   swaySpeed: number;
   alpha: number;
+  /** Temporary velocity impulse from the cursor "blowing" nearby snow */
+  pushX: number;
+  pushY: number;
 }
 
 interface BurstParticle {
@@ -21,11 +46,31 @@ interface BurstParticle {
   y: number;
   vx: number;
   vy: number;
-  r: number;
+  char: string;
+  fontSize: number;
   alpha: number;
   life: number;
   maxLife: number;
   wobble: number;
+}
+
+// Same glyph alphabet as the terminal `christmas` snow animation, kept white here.
+const SNOW_CHARS = ['*', '.', '·', '*', '.'];
+const SNOW_FONT_FAMILY = '"Courier New", Courier, monospace';
+
+function drawSnowGlyph(
+  ctx: CanvasRenderingContext2D,
+  char: string,
+  x: number,
+  y: number,
+  fontSize: number,
+  alpha: number
+) {
+  ctx.font = `${fontSize}px ${SNOW_FONT_FAMILY}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+  ctx.fillText(char, x, y);
 }
 
 interface LedgeDrift {
@@ -74,6 +119,14 @@ function buildSeededDrift(binCount: number, maxHeight: number, seedOffset: numbe
 export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const fgCanvasRef = useRef<HTMLCanvasElement>(null);
+  const leftShovelerRef = useRef<HTMLImageElement>(null);
+  const rightShovelerRef = useRef<HTMLImageElement>(null);
+  const leftBubbleRef = useRef<HTMLDivElement>(null);
+  const rightBubbleRef = useRef<HTMLDivElement>(null);
+  const leftBubbleTextRef = useRef<HTMLSpanElement>(null);
+  const rightBubbleTextRef = useRef<HTMLSpanElement>(null);
+  const leftBubbleTailRef = useRef<HTMLSpanElement>(null);
+  const rightBubbleTailRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -114,39 +167,192 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
     resizeCanvases();
 
-    // Background gentle falling snow (behind the centered portal sheet)
-    const flakeCount = Math.min(110, Math.max(55, Math.round((width * height) / 14000)));
-    const bgFlakes: BgFlake[] = Array.from({ length: flakeCount }, () => {
+    // Background gentle falling snow (behind the centered portal sheet) — doubled density
+    const flakeCount = Math.min(220, Math.max(110, Math.round((width * height) / 7000)));
+    const bgFlakes: BgFlake[] = Array.from({ length: flakeCount }, (_, index) => {
       const depth = Math.random(); // 0 = far, 1 = near
       return {
         x: Math.random() * width,
         y: Math.random() * height,
-        r: 1.0 + depth * 2.5,
+        char: SNOW_CHARS[index % SNOW_CHARS.length],
+        fontSize: 9 + depth * 7,
         vy: 16 + depth * 32,
         vxBase: (Math.random() - 0.5) * 6,
         phase: Math.random() * Math.PI * 2,
         swayAmp: 8 + depth * 18,
         swaySpeed: 0.45 + Math.random() * 0.75,
         alpha: 0.28 + depth * 0.52,
+        pushX: 0,
+        pushY: 0,
       };
     });
 
-    // Subtle delicate foreground wisps drifting near edges/header
-    const wispCount = 16;
-    const fgWisps: BgFlake[] = Array.from({ length: wispCount }, () => {
+    // Subtle delicate foreground wisps drifting near edges/header — doubled density
+    const wispCount = 32;
+    const fgWisps: BgFlake[] = Array.from({ length: wispCount }, (_, index) => {
       const depth = Math.random();
       return {
         x: Math.random() * width,
         y: Math.random() * height,
-        r: 1.1 + depth * 1.4,
+        char: SNOW_CHARS[(index + 2) % SNOW_CHARS.length],
+        fontSize: 8 + depth * 5,
         vy: 22 + depth * 24,
         vxBase: 2 + Math.random() * 5,
         phase: Math.random() * Math.PI * 2,
         swayAmp: 12 + depth * 12,
         swaySpeed: 0.6 + Math.random() * 0.6,
         alpha: 0.14 + depth * 0.22,
+        pushX: 0,
+        pushY: 0,
       };
     });
+
+    // Bottom-of-viewport snowbank (kept clear of the centered portal shell)
+    const BANK_STEP = 14;
+    let bankBins = Math.max(2, Math.ceil(width / BANK_STEP) + 1);
+    let bankHeights: number[] = [];
+    let bankAdds: number[] = [];
+    let bankRemoved: number[] = [];
+    let bankRefillStart: number[] = [];
+    let bankBrushCooldown: number[] = [];
+    let bankUserBrushed: boolean[] = [];
+
+    const seedBank = () => {
+      bankBins = Math.max(2, Math.ceil(width / BANK_STEP) + 1);
+
+      // Raise a soft snow mound over the centered New Year message area so
+      // the inscription is completely buried when snow is full.
+      const shell = document.querySelector<HTMLElement>('.wcpl-portal-shell');
+      const shellRect = shell?.getBoundingClientRect();
+      const moundLeft = shellRect ? Math.max(0, shellRect.left) : 0;
+      const moundRight = shellRect ? Math.min(width, shellRect.right) : width;
+      const moundCenter = (moundLeft + moundRight) / 2;
+      const moundCenterWidth = moundRight - moundLeft;
+      const moundFontSize = moundCenterWidth < 360 ? 14 : 18;
+      let moundTextWidth = CENTER_REVEAL_TEXT.length * moundFontSize * 0.62;
+      try {
+        bgCtx.save();
+        bgCtx.font = `${moundFontSize}px "MrRobot", "Courier New", monospace`;
+        moundTextWidth = bgCtx.measureText(CENTER_REVEAL_TEXT).width;
+        bgCtx.restore();
+      } catch {
+        // Fallback estimate is already assigned above
+      }
+      const moundCoreHalf = Math.min(
+        Math.max(0, moundCenterWidth * 0.46),
+        moundTextWidth / 2 + 20
+      );
+      const moundFeather = 26;
+      const moundMinHeight = moundFontSize >= 18 ? 38 : 34;
+
+      bankHeights = Array.from({ length: bankBins }, (_, i) => {
+        const wave =
+          0.55 +
+          0.24 * Math.sin(i * 0.21) +
+          0.15 * Math.sin(i * 0.47 + 1.3) +
+          0.06 * Math.cos(i * 0.93);
+        const baseH = Math.max(5, 25 * wave);
+        if (moundCenterWidth < 120) return baseH;
+        const binX = i * BANK_STEP;
+        const dist = Math.abs(binX - moundCenter);
+        if (dist >= moundCoreHalf + moundFeather) return baseH;
+        const t =
+          dist <= moundCoreHalf
+            ? 1
+            : 1 - (dist - moundCoreHalf) / moundFeather;
+        const smooth = t * t * (3 - 2 * t);
+        const targetMound = Math.max(moundMinHeight, baseH + 16);
+        return baseH + (targetMound - baseH) * smooth;
+      });
+      bankAdds = new Array<number>(bankBins).fill(0);
+      bankRemoved = new Array<number>(bankBins).fill(0);
+      bankRefillStart = new Array<number>(bankBins).fill(0);
+      bankBrushCooldown = new Array<number>(bankBins).fill(0);
+      bankUserBrushed = new Array<boolean>(bankBins).fill(false);
+    };
+    seedBank();
+    // First cycle starts from an empty snowbank and grows to full height.
+    bankRemoved = [...bankHeights];
+    bankRefillStart = [...bankHeights];
+
+    const bankBinAt = (x: number) =>
+      Math.max(0, Math.min(bankBins - 1, Math.round(x / BANK_STEP)));
+
+    const getBankHeight = (bin: number) => {
+      const i = Math.max(0, Math.min(bankBins - 1, bin));
+      return Math.max(0, bankHeights[i] + bankAdds[i] - bankRemoved[i]);
+    };
+
+    const drawBottomBank = (ctx: CanvasRenderingContext2D, forceFull = false) => {
+      const yBase = height + 1;
+      const xStart = 0;
+      const xEnd = width;
+      if (xEnd - xStart < 8) return;
+      const pts: Array<{ x: number; y: number }> = [];
+      const startBin = 0;
+      const endBin = bankBins - 1;
+      for (let i = startBin; i <= endBin; i++) {
+        const x = Math.max(xStart, Math.min(xEnd, i * BANK_STEP));
+        const h = forceFull
+          ? bankHeights[i] + bankAdds[i]
+          : getBankHeight(i);
+        pts.push({ x, y: yBase - h });
+      }
+      if (pts.length < 2) return;
+
+      const maxH = Math.max(...pts.map((p) => yBase - p.y), 0);
+      if (maxH < 0.25) return;
+
+      const buildPath = (offsetY: number) => {
+        ctx.beginPath();
+        ctx.moveTo(xStart, yBase);
+        ctx.lineTo(pts[0].x, pts[0].y + offsetY);
+        for (let i = 1; i < pts.length; i++) {
+          const prev = pts[i - 1];
+          const cur = pts[i];
+          const midX = (prev.x + cur.x) * 0.5;
+          const midY = (prev.y + cur.y) * 0.5 + offsetY;
+          ctx.quadraticCurveTo(prev.x, prev.y + offsetY, midX, midY);
+        }
+        const last = pts[pts.length - 1];
+        ctx.lineTo(last.x, last.y + offsetY);
+        ctx.lineTo(xEnd, yBase);
+        ctx.closePath();
+      };
+
+      buildPath(1.5);
+      ctx.fillStyle = 'rgba(16, 40, 72, 0.16)';
+      ctx.fill();
+
+      buildPath(0);
+      const grad = ctx.createLinearGradient(0, yBase - maxH - 3, 0, yBase);
+      // Fully opaque snow so buried canvas secrets cannot ghost through the drift
+      grad.addColorStop(0, 'rgb(255, 255, 255)');
+      grad.addColorStop(0.65, 'rgb(241, 247, 253)');
+      grad.addColorStop(1, 'rgb(202, 220, 240)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(145, 174, 210, 0.42)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      // Crisp white ridge line along the top of the settled snow
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y + 0.7);
+      for (let i = 1; i < pts.length; i++) {
+        const prev = pts[i - 1];
+        const cur = pts[i];
+        const midX = (prev.x + cur.x) * 0.5;
+        const midY = (prev.y + cur.y) * 0.5 + 0.7;
+        ctx.quadraticCurveTo(prev.x, prev.y + 0.7, midX, midY);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y + 0.7);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    };
 
     const bursts: BurstParticle[] = [];
     const ledgeMap = new Map<HTMLElement, LedgeDrift>();
@@ -199,6 +405,450 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
     syncLedges();
 
+    // Two side snow-shovelers (Garfield) that clear the bottom snowbank
+    type ShovelerPhase = 'idle' | 'in' | 'pause' | 'out' | 'done';
+    interface ShovelerState {
+      phase: ShovelerPhase;
+      x: number;
+      startX: number;
+      targetX: number;
+      width: number;
+      dir: 1 | -1;
+      flip: boolean;
+      userClearedAmount: number;
+      helpedThisCycle: boolean;
+      pauseRemaining: number;
+    }
+
+    const leftShoveler: ShovelerState = {
+      phase: 'idle',
+      x: 0,
+      startX: 0,
+      targetX: 0,
+      width: 0,
+      dir: 1,
+      flip: false,
+      userClearedAmount: 0,
+      helpedThisCycle: false,
+      pauseRemaining: 0,
+    };
+    const rightShoveler: ShovelerState = {
+      phase: 'idle',
+      x: 0,
+      startX: 0,
+      targetX: 0,
+      width: 0,
+      dir: -1,
+      flip: true,
+      userClearedAmount: 0,
+      helpedThisCycle: false,
+      pauseRemaining: 0,
+    };
+    let shovelersStarted = false;
+    let startedAnyShoveler = false;
+    let helpedCountInCycle = 0;
+    let shovelBurstAccum = 0;
+    let bankCycleElapsed = 0;
+    let bankPauseRemaining = 0;
+    let portalLeftLimit = 0;
+    let portalRightLimit = width;
+    let centerEverFullyGrown = false;
+    let centerUserClearedAmount = 0;
+
+    const updatePortalLimits = () => {
+      const shell = document.querySelector<HTMLElement>('.wcpl-portal-shell');
+      const rect = shell?.getBoundingClientRect();
+      portalLeftLimit = rect ? Math.max(0, rect.left) : 0;
+      portalRightLimit = rect ? Math.min(width, rect.right) : width;
+    };
+    updatePortalLimits();
+
+    const isCenterSnowFull = (): boolean => {
+      let hasCenterBin = false;
+      for (let i = 0; i < bankBins; i++) {
+        const binX = i * BANK_STEP;
+        if (binX <= portalLeftLimit - 1 || binX >= portalRightLimit + 1) continue;
+        hasCenterBin = true;
+        if (getBankHeight(i) < bankHeights[i] * 0.92) return false;
+      }
+      return hasCenterBin;
+    };
+
+    const drawCenterNewYearReveal = (ctx: CanvasRenderingContext2D) => {
+      if (!centerEverFullyGrown || centerUserClearedAmount < 1) return;
+      const centerWidth = portalRightLimit - portalLeftLimit;
+      if (centerWidth < 120) return;
+
+      // Draw the full message underneath the snowbank; the bank painted afterwards
+      // naturally hides the letters wherever snow is still present.
+      const centerX = (portalLeftLimit + portalRightLimit) / 2;
+      const fontSize = centerWidth < 360 ? 14 : 18;
+      ctx.save();
+      ctx.font = `${fontSize}px "MrRobot", "Courier New", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = 4;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(CENTER_REVEAL_TEXT, centerX, height - 13);
+      ctx.restore();
+    };
+
+    // Preload the static walking frame so the turnaround swap has no flicker
+    if (snowshovelWalkPng) {
+      const walkFramePreload = new Image();
+      walkFramePreload.src = snowshovelWalkPng;
+    }
+
+    const resetBankForFreshCycle = () => {
+      seedBank();
+      bankRemoved = [...bankHeights];
+      bankRefillStart = [...bankHeights];
+      bankCycleElapsed = 0;
+      bankPauseRemaining = 0;
+      shovelersStarted = false;
+      startedAnyShoveler = false;
+      helpedCountInCycle = 0;
+      shovelBurstAccum = 0;
+      leftShoveler.phase = 'idle';
+      leftShoveler.userClearedAmount = 0;
+      leftShoveler.helpedThisCycle = false;
+      leftShoveler.pauseRemaining = 0;
+      rightShoveler.phase = 'idle';
+      rightShoveler.userClearedAmount = 0;
+      rightShoveler.helpedThisCycle = false;
+      rightShoveler.pauseRemaining = 0;
+      centerEverFullyGrown = false;
+      centerUserClearedAmount = 0;
+      updatePortalLimits();
+      renderShoveler(leftShovelerRef.current, leftShoveler, false, 'left');
+      renderShoveler(rightShovelerRef.current, rightShoveler, false, 'right');
+    };
+
+    let dialogueState = createShovelerDialogueState();
+    let activeBubble: { side: ShovelerSide; text: string; expiresAt: number } | null = null;
+
+    const getBubbleRefs = (side: ShovelerSide) =>
+      side === 'left'
+        ? {
+            box: leftBubbleRef.current,
+            text: leftBubbleTextRef.current,
+            tail: leftBubbleTailRef.current,
+          }
+        : {
+            box: rightBubbleRef.current,
+            text: rightBubbleTextRef.current,
+            tail: rightBubbleTailRef.current,
+          };
+
+    const hideBubble = (side: ShovelerSide) => {
+      const { box } = getBubbleRefs(side);
+      if (box) {
+        box.style.opacity = '0';
+        box.style.visibility = 'hidden';
+      }
+    };
+
+    const updateBubblePosition = (
+      side: ShovelerSide,
+      img: HTMLImageElement,
+      s: ShovelerState,
+      visible: boolean
+    ) => {
+      const { box, text, tail } = getBubbleRefs(side);
+      if (!box || !text || !tail) return;
+
+      const now = performance.now();
+      if (
+        !visible ||
+        !activeBubble ||
+        activeBubble.side !== side ||
+        now >= activeBubble.expiresAt
+      ) {
+        if (activeBubble && activeBubble.side === side && now >= activeBubble.expiresAt) {
+          activeBubble = null;
+        }
+        hideBubble(side);
+        return;
+      }
+
+      if (text.textContent !== activeBubble.text) {
+        text.textContent = activeBubble.text;
+      }
+
+      const bubbleW = box.offsetWidth || 180;
+      const imgH = img.getBoundingClientRect().height || s.width || 64;
+      const minLeft = 8;
+      const maxLeft = Math.max(minLeft, width - bubbleW - 8);
+      const desiredLeft = s.x - bubbleW / 2;
+      const boxLeft = Math.min(maxLeft, Math.max(minLeft, desiredLeft));
+      const boxBottomOffset = Math.round(imgH + 14);
+
+      const rawTailLeft = s.x - boxLeft - 6;
+      const tailLeft = Math.min(Math.max(10, bubbleW - 22), Math.max(10, rawTailLeft));
+
+      box.style.transform = `translate3d(${boxLeft}px, ${-boxBottomOffset}px, 0)`;
+      tail.style.left = `${tailLeft}px`;
+      box.style.visibility = 'visible';
+      box.style.opacity = '1';
+    };
+
+    const renderShoveler = (
+      img: HTMLImageElement | null,
+      s: ShovelerState,
+      visible: boolean,
+      side: ShovelerSide
+    ) => {
+      if (!img || !snowshovelGif || !snowshovelWalkPng) return;
+      if (!visible) {
+        img.style.opacity = '0';
+        img.style.pointerEvents = 'none';
+        img.style.cursor = 'default';
+        hideBubble(side);
+        return;
+      }
+      const desiredSrc =
+        s.phase === 'out' || s.phase === 'pause' ? snowshovelWalkPng : snowshovelGif;
+      if (img.getAttribute('src') !== desiredSrc) {
+        img.setAttribute('src', desiredSrc);
+      }
+      img.style.width = `${s.width}px`;
+      img.style.transform = `translate3d(${s.x - s.width / 2}px, 0, 0) scaleX(${s.flip ? -1 : 1})`;
+      img.style.opacity = '1';
+      img.style.pointerEvents = 'auto';
+      img.style.cursor = 'pointer';
+      updateBubblePosition(side, img, s, true);
+    };
+
+    const setupShovelers = () => {
+      shovelersStarted = true;
+      updatePortalLimits();
+      const leftLimit = portalLeftLimit;
+      const rightLimit = portalRightLimit;
+
+      const setupSide = (
+        s: ShovelerState,
+        margin: number,
+        isLeft: boolean
+      ) => {
+        if (margin < SHOVELER_MIN_MARGIN) {
+          s.phase = 'done';
+          return;
+        }
+        const spriteWidth = Math.min(
+          SHOVELER_MAX_WIDTH,
+          Math.max(26, margin * 0.72)
+        );
+        const gap = 4;
+        const startX = isLeft ? -spriteWidth / 2 : width + spriteWidth / 2;
+        const targetX = isLeft
+          ? leftLimit - spriteWidth / 2 - gap
+          : rightLimit + spriteWidth / 2 + gap;
+        if (Math.abs(targetX - startX) < 12) {
+          s.phase = 'done';
+          return;
+        }
+        s.width = spriteWidth;
+        s.startX = startX;
+        s.x = startX;
+        s.targetX = targetX;
+        s.dir = isLeft ? 1 : -1;
+        s.flip = !isLeft;
+        s.userClearedAmount = 0;
+        s.helpedThisCycle = false;
+        s.pauseRemaining = 0;
+        s.phase = 'in';
+        startedAnyShoveler = true;
+      };
+
+      setupSide(leftShoveler, leftLimit, true);
+      setupSide(rightShoveler, width - rightLimit, false);
+      renderShoveler(
+        leftShovelerRef.current,
+        leftShoveler,
+        leftShoveler.phase === 'in',
+        'left'
+      );
+      renderShoveler(
+        rightShovelerRef.current,
+        rightShoveler,
+        rightShoveler.phase === 'in',
+        'right'
+      );
+    };
+
+    const spawnShovelBurst = (
+      s: ShovelerState,
+      frontX: number,
+      bankHeight: number
+    ) => {
+      if (bursts.length > 260) return;
+      const facing = s.dir;
+      const maxLife = 0.55 + Math.random() * 0.65;
+      bursts.push({
+        x: Math.max(
+          0,
+          Math.min(width, frontX + (Math.random() - 0.5) * 26)
+        ),
+        y: height - 4 - Math.random() * Math.min(28, Math.max(8, bankHeight + 6)),
+        vx: facing * (55 + Math.random() * 80) + (Math.random() - 0.5) * 50,
+        vy: -35 - Math.random() * 75,
+        char: SNOW_CHARS[Math.floor(Math.random() * SNOW_CHARS.length)],
+        fontSize: 8.5 + Math.random() * 3.5,
+        alpha: 0.72 + Math.random() * 0.28,
+        life: 0,
+        maxLife,
+        wobble: Math.random() * Math.PI * 2,
+      });
+    };
+
+    const clearBankInFront = (s: ShovelerState, dt: number) => {
+      if (s.phase !== 'in' && s.phase !== 'out') return;
+      const facing: 1 | -1 = s.dir;
+      const frontX = s.x + facing * s.width * 0.3;
+      const reach = s.width * 0.55;
+      const startBin = Math.max(0, Math.floor((frontX - reach) / BANK_STEP));
+      const endBin = Math.min(bankBins - 1, Math.ceil((frontX + reach) / BANK_STEP));
+      const bankHeightAtFront = getBankHeight(bankBinAt(frontX));
+      let removedTotal = 0;
+
+      for (let i = startBin; i <= endBin; i++) {
+        const binX = i * BANK_STEP;
+        // Keep the snow under the central site panel untouched
+        if (binX > portalLeftLimit - 1 && binX < portalRightLimit + 1) continue;
+        const dist = Math.abs(binX - frontX);
+        if (dist > reach) continue;
+        const falloff = 0.45 + 0.55 * (1 - dist / reach);
+        const current = getBankHeight(i);
+        if (current <= 0.3) continue;
+        const remove = Math.min(current, 18 * dt * falloff);
+        bankRemoved[i] += remove;
+        removedTotal += remove;
+      }
+
+      if (removedTotal > 0.01) {
+        shovelBurstAccum += removedTotal;
+        while (shovelBurstAccum >= 4.5) {
+          shovelBurstAccum -= 4.5;
+          spawnShovelBurst(s, frontX, bankHeightAtFront);
+        }
+      }
+    };
+
+    const isSideZoneCleared = (side: ShovelerSide): boolean => {
+      let hasAnyBin = false;
+      for (let i = 0; i < bankBins; i++) {
+        const binX = i * BANK_STEP;
+        const inZone =
+          side === 'left'
+            ? binX <= portalLeftLimit - 1
+            : binX >= portalRightLimit + 1;
+        if (!inZone) continue;
+        hasAnyBin = true;
+        if (getBankHeight(i) > 0.5) return false;
+      }
+      return hasAnyBin;
+    };
+
+    const showShovelerBubble = (side: ShovelerSide, text: string) => {
+      const s = side === 'left' ? leftShoveler : rightShoveler;
+      const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
+      activeBubble = {
+        side,
+        text,
+        expiresAt: performance.now() + SHOVELER_BUBBLE_DURATION_MS,
+      };
+      hideBubble(side === 'left' ? 'right' : 'left');
+      if (img) {
+        updateBubblePosition(side, img, s, true);
+      }
+    };
+
+    const maybeTriggerHelped = (side: ShovelerSide, s: ShovelerState) => {
+      if (s.phase !== 'in' || s.helpedThisCycle) return;
+      if (s.userClearedAmount < 1.5) return;
+      if (!isSideZoneCleared(side)) return;
+
+      s.helpedThisCycle = true;
+      s.phase = 'pause';
+      s.pauseRemaining = SHOVELER_HELPED_PAUSE_SECONDS;
+      const line = getShovelerThankYouLine(helpedCountInCycle);
+      helpedCountInCycle += 1;
+      showShovelerBubble(side, line);
+    };
+
+    const updateShoveler = (
+      s: ShovelerState,
+      img: HTMLImageElement | null,
+      dt: number,
+      side: ShovelerSide
+    ) => {
+      if (s.phase === 'pause') {
+        s.pauseRemaining -= dt;
+        if (s.pauseRemaining <= 0) {
+          s.phase = 'out';
+          s.targetX = s.startX;
+          const exitDir: 1 | -1 = side === 'left' ? -1 : 1;
+          s.dir = exitDir;
+          s.flip = exitDir === -1;
+        }
+      } else if (s.phase === 'in' || s.phase === 'out') {
+        const step = SHOVELER_SPEED * dt;
+        if (s.dir === 1) s.x = Math.min(s.targetX, s.x + step);
+        else s.x = Math.max(s.targetX, s.x - step);
+        clearBankInFront(s, dt);
+
+        if (s.phase === 'in') {
+          maybeTriggerHelped(side, s);
+        }
+
+        if (s.phase === 'in' || s.phase === 'out') {
+          const reached =
+            s.dir === 1 ? s.x >= s.targetX - 0.01 : s.x <= s.targetX + 0.01;
+          if (reached) {
+            if (s.phase === 'in') {
+              s.phase = 'out';
+              s.targetX = s.startX;
+              s.dir = s.dir === 1 ? -1 : 1;
+              s.flip = s.dir === -1;
+            } else {
+              s.phase = 'done';
+            }
+          }
+        }
+      }
+      renderShoveler(
+        img,
+        s,
+        s.phase === 'in' || s.phase === 'pause' || s.phase === 'out',
+        side
+      );
+    };
+
+    const handleShovelerClick = (side: ShovelerSide) => {
+      const s = side === 'left' ? leftShoveler : rightShoveler;
+      const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
+      // Keep the thank-you bubble readable during the pre-turnaround pause
+      if (!img || (s.phase !== 'in' && s.phase !== 'out')) return;
+
+      const result = nextShovelerLine(dialogueState, side);
+      dialogueState = result.nextState;
+      showShovelerBubble(side, result.text);
+
+      const frontX = s.x + s.dir * s.width * 0.25;
+      const bankH = getBankHeight(bankBinAt(frontX));
+      for (let i = 0; i < 5; i++) {
+        spawnShovelBurst(s, frontX, Math.max(10, bankH));
+      }
+    };
+
+    const handleLeftShovelerClick = () => handleShovelerClick('left');
+    const handleRightShovelerClick = () => handleShovelerClick('right');
+    const leftImgEl = leftShovelerRef.current;
+    const rightImgEl = rightShovelerRef.current;
+    leftImgEl?.addEventListener('click', handleLeftShovelerClick);
+    rightImgEl?.addEventListener('click', handleRightShovelerClick);
+
     // Pointer brush / shake-off handler
     let lastPointerX: number | null = null;
     let lastPointerY: number | null = null;
@@ -207,17 +857,18 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     const brushAt = (px: number, py: number, vx: number, vy: number) => {
       const speed = Math.min(900, Math.hypot(vx, vy));
       const swipePower = Math.max(0.45, Math.min(1.6, speed / 260));
+      // Compact brush sized close to a standard Windows 11 cursor
+      const brushRadiusPx = 10 + Math.min(4, swipePower * 2.5);
 
       for (const ledge of ledges) {
         const r = ledge.rect;
         if (r.width < 28 || r.bottom < -40 || r.top > height + 40) continue;
 
         // Interactive band around top edge of element
-        if (px < r.left - 18 || px > r.right + 18) continue;
-        if (py < r.top - 26 || py > r.top + 20) continue;
+        if (px < r.left - 8 || px > r.right + 8) continue;
+        if (py < r.top - 16 || py > r.top + 8) continue;
 
         const binCount = ledge.heights.length;
-        const brushRadiusPx = 24 + swipePower * 16;
         const centerBin = (px - r.left) / ledge.binSize;
         const radiusBins = brushRadiusPx / ledge.binSize;
 
@@ -230,7 +881,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
           if (current <= 0.35) continue;
 
           const falloff = Math.cos((dist / radiusBins) * (Math.PI / 2));
-          const remove = Math.min(current, (2.6 + swipePower * 5.2) * falloff);
+          const remove = Math.min(current, (2.2 + swipePower * 3.8) * falloff);
           ledge.heights[i] = Math.max(0, current - remove);
           displacedTotal += remove;
 
@@ -246,25 +897,146 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
         if (displacedTotal > 0.25) {
           ledge.cooldown = 3.2;
-          const spawnCount = Math.min(26, Math.max(5, Math.round(displacedTotal * 1.25)));
+          const spawnCount = Math.min(18, Math.max(3, Math.round(displacedTotal * 1.15)));
           for (let p = 0; p < spawnCount; p++) {
-            if (bursts.length > 260) break;
+            if (bursts.length > 400) break;
             const spreadX = (Math.random() - 0.5) * brushRadiusPx * 1.2;
             const dirVx = Math.max(-180, Math.min(180, vx * 0.22)) + (Math.random() - 0.5) * 95;
             const dirVy = -20 - Math.random() * 68 + Math.min(60, Math.max(-40, vy * 0.15));
-            const maxLife = 0.7 + Math.random() * 0.9;
             bursts.push({
               x: Math.max(r.left, Math.min(r.right, px + spreadX)),
               y: r.top - 1 - Math.random() * 5,
               vx: dirVx,
               vy: dirVy,
-              r: 1.2 + Math.random() * 2.1,
+              char: SNOW_CHARS[p % SNOW_CHARS.length],
+              fontSize: 8.5 + Math.random() * 3.5,
               alpha: 0.72 + Math.random() * 0.28,
               life: 0,
-              maxLife,
+              maxLife: 1,
               wobble: Math.random() * Math.PI * 2,
             });
           }
+        }
+      }
+
+      // Allow brushing the bottom snowbank:
+      // - center (under portal): always brushable with heavy-snow resistance
+      // - left/right sides: brushable only while that side's shoveler is actively entering
+      if (py >= height - 48) {
+        const bankBrushRadius = 14 + Math.min(4, swipePower * 2.5);
+        const startBin = Math.max(0, Math.floor((px - bankBrushRadius) / BANK_STEP));
+        const endBin = Math.min(bankBins - 1, Math.ceil((px + bankBrushRadius) / BANK_STEP));
+        let clearedLeft = 0;
+        let clearedRight = 0;
+        let clearedCenter = 0;
+        let avgDepthRatio = 0;
+        let hitBins = 0;
+
+        for (let i = startBin; i <= endBin; i++) {
+          const binX = i * BANK_STEP;
+          let targetSide: ShovelerSide | 'center' | null = null;
+          if (binX <= portalLeftLimit - 1) {
+            if (leftShoveler.phase === 'in') targetSide = 'left';
+          } else if (binX >= portalRightLimit + 1) {
+            if (rightShoveler.phase === 'in') targetSide = 'right';
+          } else {
+            targetSide = 'center';
+          }
+          if (!targetSide) continue;
+
+          const dist = Math.abs(binX - px);
+          if (dist > bankBrushRadius) continue;
+          const current = getBankHeight(i);
+          if (current <= 0.1) continue;
+
+          const maxBinHeight = Math.max(1, bankHeights[i] + bankAdds[i]);
+          const depthRatio = Math.max(0, Math.min(1, current / maxBinHeight));
+          // Packed deep snow resists brushing so it takes multiple passes to carve through
+          const resistance = 1 - depthRatio * 0.68;
+          const falloff = Math.cos((dist / bankBrushRadius) * (Math.PI / 2));
+          const basePower = targetSide === 'center' ? 3.2 + swipePower * 4.0 : 4.5 + swipePower * 6.5;
+          const remove = Math.min(
+            current,
+            basePower * Math.max(0.35, falloff) * Math.max(0.28, resistance)
+          );
+          bankRemoved[i] += remove;
+          avgDepthRatio += depthRatio;
+          hitBins += 1;
+
+          if (targetSide === 'left') {
+            leftShoveler.userClearedAmount += remove;
+            clearedLeft += remove;
+          } else if (targetSide === 'right') {
+            rightShoveler.userClearedAmount += remove;
+            clearedRight += remove;
+          } else {
+            centerUserClearedAmount += remove;
+            clearedCenter += remove;
+            bankUserBrushed[i] = true;
+            // Keep freshly cleared center tunnel open long enough to read the message
+            bankBrushCooldown[i] = centerEverFullyGrown ? 18 : 6;
+          }
+        }
+
+        const totalBankCleared = clearedLeft + clearedRight + clearedCenter;
+        if (totalBankCleared > 0.2 && bursts.length <= 400) {
+          const heaviness = hitBins > 0 ? avgDepthRatio / hitBins : 0;
+          const spawnCount = Math.min(10, Math.max(2, Math.round(totalBankCleared * 0.55)));
+          for (let p = 0; p < spawnCount; p++) {
+            if (bursts.length > 400) break;
+            bursts.push({
+              x: Math.max(0, Math.min(width, px + (Math.random() - 0.5) * bankBrushRadius)),
+              y: Math.min(height - 2, Math.max(height - 32, py + (Math.random() - 0.5) * 6)),
+              vx:
+                (Math.max(-160, Math.min(160, vx * 0.2)) + (Math.random() - 0.5) * 80) *
+                (1 - heaviness * 0.45),
+              vy: (-35 - Math.random() * 65) * (1 - heaviness * 0.4),
+              char: SNOW_CHARS[p % SNOW_CHARS.length],
+              fontSize: 8.5 + Math.random() * 3.5 + heaviness * 1.5,
+              alpha: 0.72 + Math.random() * 0.28,
+              life: 0,
+              maxLife: 1,
+              wobble: Math.random() * Math.PI * 2,
+            });
+          }
+        }
+
+        if (clearedLeft > 0) maybeTriggerHelped('left', leftShoveler);
+        if (clearedRight > 0) maybeTriggerHelped('right', rightShoveler);
+      }
+    };
+
+    const blowFlakes = (
+      flakes: BgFlake[],
+      px: number,
+      py: number,
+      vx: number,
+      vy: number
+    ) => {
+      const speed = Math.min(1200, Math.hypot(vx, vy));
+      const windX = Math.max(-650, Math.min(650, vx * 0.5));
+      const windY = Math.max(-420, Math.min(420, vy * 0.32));
+      const radius = 105;
+
+      for (const f of flakes) {
+        const dx = f.x - px;
+        const dy = f.y - py;
+        const dist = Math.hypot(dx, dy);
+        if (dist > radius) continue;
+
+        const falloff = 1 - dist / radius;
+        const nx = dist > 0.001 ? dx / dist : 0;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        const burst = (38 + speed * 0.2) * falloff;
+
+        f.pushX += nx * burst + windX * falloff * 0.45;
+        f.pushY += ny * burst + windY * falloff * 0.4;
+
+        const pushMag = Math.hypot(f.pushX, f.pushY);
+        if (pushMag > 340) {
+          const scale = 340 / pushMag;
+          f.pushX *= scale;
+          f.pushY *= scale;
         }
       }
     };
@@ -276,7 +1048,22 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       const vy = lastPointerY === null ? 0 : (e.clientY - lastPointerY) / dt;
 
       if (!prefersReducedMotion) {
-        brushAt(e.clientX, e.clientY, vx, vy);
+        const cvx = Math.max(-900, Math.min(900, vx));
+        const cvy = Math.max(-900, Math.min(900, vy));
+        if (lastPointerX !== null && lastPointerY !== null) {
+          const dx = e.clientX - lastPointerX;
+          const dy = e.clientY - lastPointerY;
+          const dist = Math.hypot(dx, dy);
+          const steps = Math.min(10, Math.max(1, Math.ceil(dist / 10)));
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            brushAt(lastPointerX + dx * t, lastPointerY + dy * t, cvx, cvy);
+          }
+        } else {
+          brushAt(e.clientX, e.clientY, cvx, cvy);
+        }
+        blowFlakes(bgFlakes, e.clientX, e.clientY, vx, vy);
+        blowFlakes(fgWisps, e.clientX, e.clientY, vx, vy);
       }
 
       lastPointerX = e.clientX;
@@ -291,6 +1078,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     const handleResize = () => {
       resizeCanvases();
       syncLedges();
+      resetBankForFreshCycle();
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
@@ -384,11 +1172,9 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     const drawStaticReducedMotion = () => {
       bgCtx.clearRect(0, 0, width, height);
       for (const f of bgFlakes) {
-        bgCtx.beginPath();
-        bgCtx.arc(f.x, f.y, f.r * 0.85, 0, Math.PI * 2);
-        bgCtx.fillStyle = `rgba(255, 255, 255, ${f.alpha * 0.55})`;
-        bgCtx.fill();
+        drawSnowGlyph(bgCtx, f.char, f.x, f.y, f.fontSize, f.alpha * 0.55);
       }
+      drawBottomBank(bgCtx, true);
       fgCtx.clearRect(0, 0, width, height);
       for (const ledge of ledges) {
         drawDrift(fgCtx, ledge);
@@ -407,6 +1193,8 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         window.removeEventListener('scroll', handleScroll);
         window.removeEventListener('scroll', handleReducedScroll);
         window.removeEventListener('resize', handleResize);
+        leftImgEl?.removeEventListener('click', handleLeftShovelerClick);
+        rightImgEl?.removeEventListener('click', handleRightShovelerClick);
         mutationObserver.disconnect();
         if (syncTimer !== null) window.clearTimeout(syncTimer);
       };
@@ -428,25 +1216,120 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         updateLedgeRects();
       }
 
+      const pushDecay = Math.exp(-2.4 * dt);
+
+      if (bankPauseRemaining > 0) {
+        bankPauseRemaining = Math.max(0, bankPauseRemaining - dt);
+      } else {
+        bankCycleElapsed += dt;
+      }
+
+      for (let i = 0; i < bankBins; i++) {
+        if (bankBrushCooldown[i] > 0) {
+          bankBrushCooldown[i] = Math.max(0, bankBrushCooldown[i] - dt);
+        }
+      }
+
+      // Regrow only the snow that was cleared:
+      // untouched bins share the exact 60s curve; user-brushed center bins regrow smoothly
+      // at the same rate after cooldown instead of snapping back up in a single frame.
+      const fillInProgress =
+        bankPauseRemaining <= 0 &&
+        bankCycleElapsed > 0 &&
+        bankCycleElapsed < SNOW_BANK_FILL_SECONDS;
+      const p = fillInProgress ? Math.min(1, bankCycleElapsed / SNOW_BANK_FILL_SECONDS) : 1;
+      const fill = 1 - Math.pow(1 - p, 3);
+      for (let i = 0; i < bankBins; i++) {
+        if (bankUserBrushed[i]) {
+          if (bankBrushCooldown[i] > 0 || bankPauseRemaining > 0) continue;
+          const growPerSec = bankHeights[i] / SNOW_BANK_FILL_SECONDS;
+          bankRemoved[i] = Math.max(0, bankRemoved[i] - growPerSec * dt);
+          if (bankRemoved[i] <= 0.01) {
+            bankRemoved[i] = 0;
+            bankUserBrushed[i] = false;
+          }
+        } else if (fillInProgress) {
+          bankRemoved[i] = bankRefillStart[i] * (1 - fill);
+        }
+      }
+
+      if (!centerEverFullyGrown && isCenterSnowFull()) {
+        centerEverFullyGrown = true;
+      }
+
+      if (
+        !shovelersStarted &&
+        bankPauseRemaining <= 0 &&
+        bankCycleElapsed >= SHOVELER_DELAY_SECONDS
+      ) {
+        setupShovelers();
+      }
+      updateShoveler(leftShoveler, leftShovelerRef.current, dt, 'left');
+      updateShoveler(rightShoveler, rightShovelerRef.current, dt, 'right');
+
+      const bothShovelersDone =
+        leftShoveler.phase === 'done' && rightShoveler.phase === 'done';
+      if (shovelersStarted && startedAnyShoveler && bothShovelersDone) {
+        // Cycle complete: keep uncleared snow in place, refill only cleared areas.
+        bankRefillStart = [...bankRemoved];
+        bankCycleElapsed = 0;
+        bankPauseRemaining = SNOW_CYCLE_PAUSE_SECONDS;
+        shovelersStarted = false;
+        startedAnyShoveler = false;
+        helpedCountInCycle = 0;
+        shovelBurstAccum = 0;
+        leftShoveler.phase = 'idle';
+        leftShoveler.userClearedAmount = 0;
+        leftShoveler.helpedThisCycle = false;
+        leftShoveler.pauseRemaining = 0;
+        rightShoveler.phase = 'idle';
+        rightShoveler.userClearedAmount = 0;
+        rightShoveler.helpedThisCycle = false;
+        rightShoveler.pauseRemaining = 0;
+        renderShoveler(leftShovelerRef.current, leftShoveler, false, 'left');
+        renderShoveler(rightShovelerRef.current, rightShoveler, false, 'right');
+      }
+
       // 1. Background snow canvas (behind main portal)
       bgCtx.clearRect(0, 0, width, height);
       for (const f of bgFlakes) {
-        f.y += f.vy * dt;
         const sway = Math.sin(elapsed * f.swaySpeed + f.phase) * f.swayAmp;
-        f.x += (f.vxBase + sway * 0.14) * dt;
+        f.x += (f.vxBase + sway * 0.14 + f.pushX) * dt;
+        f.y += (f.vy + f.pushY) * dt;
+        f.pushX *= pushDecay;
+        f.pushY *= pushDecay;
 
-        if (f.y > height + 10) {
-          f.y = -8;
-          f.x = Math.random() * width;
-        }
         if (f.x < -12) f.x = width + 10;
         if (f.x > width + 12) f.x = -10;
 
-        bgCtx.beginPath();
-        bgCtx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        bgCtx.fillStyle = `rgba(255, 255, 255, ${f.alpha})`;
-        bgCtx.fill();
+        const bankBin = bankBinAt(f.x);
+        const bankHeight = getBankHeight(bankBin);
+        const bankTop = height - bankHeight;
+
+        if (f.pushY >= -20 && f.y >= bankTop) {
+          // Snow settles softly into the bottom drift (unless paused or freshly brushed)
+          if (bankPauseRemaining <= 0 && bankBrushCooldown[bankBin] <= 0) {
+            bankAdds[bankBin] = Math.min(14, bankAdds[bankBin] + 0.14);
+          }
+          f.y = -8;
+          f.x = Math.random() * width;
+          f.pushX = 0;
+          f.pushY = 0;
+        } else if (f.y > height + 10 || f.y < -45) {
+          f.y = f.y < -45 ? height + 8 : -8;
+          f.x = Math.random() * width;
+          f.pushX = 0;
+          f.pushY = 0;
+        }
+
+        drawSnowGlyph(bgCtx, f.char, f.x, f.y, f.fontSize, f.alpha);
       }
+
+      // Draw revealed New Year message behind the center snowbank once snow has grown full
+      drawCenterNewYearReveal(bgCtx);
+
+      // Bottom snowbank drawn on the background layer behind the site panel
+      drawBottomBank(bgCtx);
 
       // 2. Foreground snowdrifts + wisps + brush-off burst particles
       fgCtx.clearRect(0, 0, width, height);
@@ -474,40 +1357,37 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
       // Subtle foreground ambient wisps
       for (const w of fgWisps) {
-        w.y += w.vy * dt;
         const sway = Math.sin(elapsed * w.swaySpeed + w.phase) * w.swayAmp;
-        w.x += (w.vxBase + sway * 0.16) * dt;
-        if (w.y > height + 8) {
-          w.y = -6;
+        w.x += (w.vxBase + sway * 0.16 + w.pushX) * dt;
+        w.y += (w.vy + w.pushY) * dt;
+        w.pushX *= pushDecay;
+        w.pushY *= pushDecay;
+        if (w.y > height + 8 || w.y < -45) {
+          w.y = w.y < -45 ? height + 6 : -6;
           w.x = Math.random() * width;
+          w.pushX = 0;
+          w.pushY = 0;
         }
         if (w.x > width + 8) w.x = -6;
         if (w.x < -8) w.x = width + 6;
 
-        fgCtx.beginPath();
-        fgCtx.arc(w.x, w.y, w.r, 0, Math.PI * 2);
-        fgCtx.fillStyle = `rgba(255, 255, 255, ${w.alpha})`;
-        fgCtx.fill();
+        drawSnowGlyph(fgCtx, w.char, w.x, w.y, w.fontSize, w.alpha);
       }
 
-      // Brush-off falling snow bursts
+      // Brush-off falling snow bursts (never fade out — fly until leaving viewport)
       for (let i = bursts.length - 1; i >= 0; i--) {
         const p = bursts[i];
-        p.life += dt;
-        if (p.life >= p.maxLife) {
-          bursts.splice(i, 1);
-          continue;
-        }
         p.vy += 175 * dt; // soft snow gravity
         p.vx *= 1 - 1.45 * dt; // air drag
         p.x += (p.vx + Math.sin(elapsed * 5 + p.wobble) * 14) * dt;
         p.y += p.vy * dt;
 
-        const fade = 1 - p.life / p.maxLife;
-        fgCtx.beginPath();
-        fgCtx.arc(p.x, p.y, p.r * (0.6 + fade * 0.4), 0, Math.PI * 2);
-        fgCtx.fillStyle = `rgba(255, 255, 255, ${p.alpha * fade})`;
-        fgCtx.fill();
+        if (p.y > height + 24 || p.x < -30 || p.x > width + 30) {
+          bursts.splice(i, 1);
+          continue;
+        }
+
+        drawSnowGlyph(fgCtx, p.char, p.x, p.y, p.fontSize, p.alpha);
       }
 
       if (frameCount % 20 === 0) {
@@ -524,6 +1404,8 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', handleResize);
+      leftImgEl?.removeEventListener('click', handleLeftShovelerClick);
+      rightImgEl?.removeEventListener('click', handleRightShovelerClick);
       mutationObserver.disconnect();
       if (syncTimer !== null) window.clearTimeout(syncTimer);
     };
@@ -545,6 +1427,58 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         data-snow-layer="drifts"
         className="pointer-events-none fixed inset-0 z-[15]"
       />
+      {snowshovelGif && snowshovelWalkPng && (
+        <>
+          <img
+            ref={leftShovelerRef}
+            src={snowshovelGif}
+            alt="Snow shoveler"
+            draggable={false}
+            data-testid="snow-shoveler-left"
+            className="pointer-events-none fixed bottom-0 left-0 z-[2] h-auto select-none opacity-0"
+          />
+          <img
+            ref={rightShovelerRef}
+            src={snowshovelGif}
+            alt="Snow shoveler"
+            draggable={false}
+            data-testid="snow-shoveler-right"
+            className="pointer-events-none fixed bottom-0 left-0 z-[2] h-auto select-none opacity-0"
+          />
+          <div
+            ref={leftBubbleRef}
+            role="status"
+            aria-live="polite"
+            data-testid="snow-shoveler-bubble-left"
+            className="pointer-events-none invisible fixed bottom-0 left-0 z-[16] max-w-[205px] rounded-[6px] border border-black bg-[#FFFFCC] px-2.5 py-1.5 font-[Tahoma,Arial,sans-serif] text-[11px] leading-snug text-black opacity-0 shadow-[2px_2px_0_rgba(0,0,0,0.45)]"
+          >
+            <span ref={leftBubbleTextRef} />
+            <span
+              ref={leftBubbleTailRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-[8px] h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-black"
+            >
+              <span className="absolute -left-[5px] -top-[8px] h-0 w-0 border-x-[5px] border-t-[7px] border-x-transparent border-t-[#FFFFCC]" />
+            </span>
+          </div>
+          <div
+            ref={rightBubbleRef}
+            role="status"
+            aria-live="polite"
+            data-testid="snow-shoveler-bubble-right"
+            className="pointer-events-none invisible fixed bottom-0 left-0 z-[16] max-w-[205px] rounded-[6px] border border-black bg-[#FFFFCC] px-2.5 py-1.5 font-[Tahoma,Arial,sans-serif] text-[11px] leading-snug text-black opacity-0 shadow-[2px_2px_0_rgba(0,0,0,0.45)]"
+          >
+            <span ref={rightBubbleTextRef} />
+            <span
+              ref={rightBubbleTailRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-[8px] h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-black"
+            >
+              <span className="absolute -left-[5px] -top-[8px] h-0 w-0 border-x-[5px] border-t-[7px] border-x-transparent border-t-[#FFFFCC]" />
+            </span>
+          </div>
+        </>
+      )}
     </>
   );
 }

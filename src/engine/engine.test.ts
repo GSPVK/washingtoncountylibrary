@@ -24,6 +24,14 @@ import {
   resolvePingTarget,
 } from './ping';
 import {
+  calculateQuizScore,
+  CAR_QUIZ_QUESTIONS,
+  createShuffledQuiz,
+  getOptionFeedback,
+  getQuizResultSummary,
+} from './carQuiz';
+import {
+  detectHashSection,
   detectInitialRoute,
   detectNotFoundPath,
   getAppRootPath,
@@ -38,6 +46,7 @@ import {
   saveNanoFile,
 } from './terminalEngine';
 import { getNodeDirect, writeFileContent } from './vfs';
+import { pickSoundpadUrl } from '../utils/soundpad';
 
 function runCmds(state: ReturnType<typeof createInitialGameState>, cmds: string[]) {
   let current = state;
@@ -448,7 +457,11 @@ test('extra Linux utilities respect VFS permissions and server specs', () => {
 test('hidden iddqd command returns stage-aware Elliot thoughts across game progression', () => {
   let state = createInitialGameState('admin');
 
-  // Stage 1: initial LIB-WEB-01
+  // Stage 1: initial LIB-WEB-01 — iddqd is case-insensitive
+  for (const variant of ['iddqd', 'IDDQD', 'IdDqD', 'idDQd']) {
+    const check = processTerminalInput(state, variant);
+    assert.equal(check.openElliotThought?.title, "Elliot's Thoughts", variant);
+  }
   const r1 = processTerminalInput(state, 'iddqd');
   assert.equal(r1.openElliotThought?.title, "Elliot's Thoughts");
   const r1Text = r1.openElliotThought?.paragraphs.join(' ') ?? '';
@@ -490,6 +503,124 @@ test('hidden iddqd command returns stage-aware Elliot thoughts across game progr
   state = runCmds(r6.nextState, ['sudo cp -r /root/fsociety /home/e_maint/vault/']).state;
   const r7 = processTerminalInput(state, 'iddqd');
   assert.ok(r7.openElliotThought?.paragraphs.join(' ').includes('close the SSH connection'));
+});
+
+test('mrrobot / robot / elliot ASCII art: first call and elliot are deterministic, later calls can alternate', () => {
+  const base = createInitialGameState('admin');
+  const firstSig = '**#*****+**++*++';
+  const secondSig = '+++***********';
+  const originalRandom = Math.random;
+  const addedText = (
+    before: ReturnType<typeof createInitialGameState>,
+    result: ReturnType<typeof processTerminalInput>
+  ) =>
+    result.nextState.terminalLines
+      .slice(before.terminalLines.length)
+      .map((l) => l.text)
+      .join('\n');
+
+  try {
+    Math.random = () => 0.1;
+    let res = processTerminalInput(base, 'MrRobot');
+    let text = addedText(base, res);
+    assert.ok(text.includes(firstSig));
+    assert.equal(res.nextState.robotArtInvocationCount, 1);
+    assert.ok(res.nextState.unlockedAchievements.includes('ach-hello-friend'));
+
+    let state = res.nextState;
+    Math.random = () => 0.9;
+    res = processTerminalInput(state, 'robot');
+    text = addedText(state, res);
+    assert.ok(text.includes(firstSig));
+    assert.ok(!text.includes(secondSig));
+    assert.equal(res.nextState.robotArtInvocationCount, 2);
+
+    state = res.nextState;
+    Math.random = () => 0.1;
+    res = processTerminalInput(state, 'Robot');
+    text = addedText(state, res);
+    assert.ok(text.includes(secondSig));
+    assert.ok(!text.includes(firstSig));
+    assert.equal(res.nextState.robotArtInvocationCount, 3);
+
+    state = res.nextState;
+    res = processTerminalInput(state, 'ELLIOT');
+    text = addedText(state, res);
+    assert.ok(text.includes(firstSig));
+    assert.ok(!text.includes(secondSig));
+    assert.equal(res.nextState.robotArtInvocationCount, 4);
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test('iddqd updates: alt LIB log via less/more/grep, chmod wording, vault note hint, damaged originals', () => {
+  // Alternative LIB route must advance the hint for less, more and grep too
+  for (const cmd of [
+    'less /var/log/wcpl-sync.log',
+    'more /var/log/wcpl-sync.log',
+    'grep password /var/log/wcpl-sync.log',
+  ]) {
+    const state = runCmds(createInitialGameState('admin'), [cmd]).state;
+    assert.equal(state.discoveredClues.includes('lib-ssh-creds'), true, cmd);
+    const thought = processTerminalInput(state, 'iddqd');
+    assert.ok(
+      thought.openElliotThought?.paragraphs.join(' ').includes('Got a username, a password'),
+      cmd
+    );
+  }
+
+  // chmod alone must not jump to the relay-trail stage; after discovering clues the wording reflects fixed permissions
+  const chmodOnly = runCmds(createInitialGameState('admin'), [
+    'chmod 600 /opt/library/ecorp_relay.cred',
+  ]).state;
+  const chmodOnlyText =
+    processTerminalInput(chmodOnly, 'iddqd').openElliotThought?.paragraphs.join(' ') ?? '';
+  assert.ok(chmodOnlyText.includes('Gideon Moss rushing a cutover'));
+  assert.ok(!chmodOnlyText.includes('permissions stripped to zero'));
+
+  const fixedRes = runCmds(chmodOnly, ['cat /etc/hosts']);
+  const fixedJoined =
+    processTerminalInput(fixedRes.state, 'iddqd').openElliotThought?.paragraphs.join(' ') ?? '';
+  assert.ok(fixedJoined.includes("whose lock I've already fixed"));
+  assert.ok(fixedJoined.includes('Reading it should be the easy part now'));
+  assert.ok(!fixedJoined.includes('permissions stripped to zero'));
+
+  const zeroRes = runCmds(createInitialGameState('admin'), ['cat /etc/hosts']);
+  const zeroJoined =
+    processTerminalInput(zeroRes.state, 'iddqd').openElliotThought?.paragraphs.join(' ') ?? '';
+  assert.ok(zeroJoined.includes('permissions stripped to zero'));
+  assert.ok(zeroJoined.includes('make it readable again'));
+
+  // Vault note hint no longer claims the copy itself lives in vault
+  const copied = runCmds(createInitialGameState('admin'), [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'sudo cat /root/fsociety/readme.txt',
+    'ecorp#2015!cs30',
+    'sudo cp /root/fsociety/fsociety00.dat /home/e_maint/fsociety00.dat',
+    'sudo cp /root/fsociety/readme.txt /home/e_maint/readme.txt',
+  ]).state;
+  const copiedText =
+    processTerminalInput(copied, 'iddqd').openElliotThought?.paragraphs.join(' ') ?? '';
+  assert.ok(copiedText.includes('another corner of the disk'));
+  assert.ok(copiedText.includes('~/vault/note.txt'));
+  assert.ok(!copiedText.includes('vault copy'));
+
+  // Partially damaged originals get their own hint instead of the three-choices text
+  const damaged = runCmds(createInitialGameState('admin'), [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'sudo cat /root/fsociety/readme.txt',
+    'ecorp#2015!cs30',
+    'sudo cat /root/fsociety/fsociety00.dat',
+    'sudo rm /root/fsociety/readme.txt',
+  ]).state;
+  assert.equal(damaged.ending, null);
+  const damagedText =
+    processTerminalInput(damaged, 'iddqd').openElliotThought?.paragraphs.join(' ') ?? '';
+  assert.ok(damagedText.includes('One of the originals is gone or damaged'));
+  assert.ok(!damagedText.includes('I see three choices'));
 });
 
 test('library catalog Easter egg search normalizes queries cleanly without false positives', () => {
@@ -957,6 +1088,7 @@ test('passwordless easter-egg user gspvk on LIB-WEB-01 lands in home and returns
   assert.ok(out.includes('videos.txt'));
   assert.ok(out.includes('[1] https://youtu.be/1IlHE4XCdOA?si=VtLbHC0pvfvf1x1A'));
   assert.ok(out.includes('[6] https://youtu.be/VlTIbCgpIKE?si=3E537vRA-spSal9F&t=129'));
+  assert.ok(out.includes('[7] https://www.youtube.com/watch?v=Jo6fKboqfMs'));
   assert.ok(out.includes('gspvk is not in the sudoers file'));
   assert.ok(asGspvk.lastResult.openNano);
 
@@ -1004,6 +1136,8 @@ test('love command and apt-get install feelings start the timed joke installatio
   const direct = processTerminalInput(state, 'apt-get install feelings');
   assert.equal(direct.startFeelingsInstall, true);
   assert.equal(direct.nextState.ending, null);
+  // Dependency Missing is awarded by the UI only after the timed output finishes
+  assert.equal(direct.nextState.unlockedAchievements.includes('ach-dependency-missing'), false);
 
   // Via sudo on LIB-WEB-01: password prompt first, then the install starts
   const sudoPrompt = processTerminalInput(state, 'sudo apt-get install feelings');
@@ -1349,6 +1483,337 @@ test('astsu/astu series commands, ps pipelines, and Ending D The Elliot Protocol
   assert.equal(classicB.ending, 'B');
 });
 
+test('snow, lights/garland and princest terminal Easter egg commands work', () => {
+  const base = createInitialGameState('admin');
+  assert.equal(base.snowActive, false);
+  assert.equal(base.garlandActive, false);
+
+  const snowOn = processTerminalInput(base, 'snow');
+  assert.equal(snowOn.nextState.snowActive, true);
+  assert.ok(snowOn.nextState.terminalLines.some((l) => l.text.includes('Terminal snowfall activated.')));
+  const snowOff = processTerminalInput(snowOn.nextState, 'snow');
+  assert.equal(snowOff.nextState.snowActive, false);
+  assert.ok(snowOff.nextState.terminalLines.some((l) => l.text.includes('Terminal snowfall deactivated.')));
+
+  const lightsOn = processTerminalInput(base, 'lights');
+  assert.equal(lightsOn.nextState.garlandActive, true);
+  assert.ok(
+    lightsOn.nextState.terminalLines.some((l) => l.text.includes('Terminal garland lights activated.'))
+  );
+  const garlandOff = processTerminalInput(lightsOn.nextState, 'garland');
+  assert.equal(garlandOff.nextState.garlandActive, false);
+
+  for (const command of ['princest', 'принцест', 'Princest', 'Принцест', 'PRINCEST', 'ПРИНЦЕСТ']) {
+    const res = processTerminalInput(base, command);
+    assert.ok(
+      res.nextState.terminalLines.some((l) =>
+        l.text.includes('https://youtu.be/trK8ZP_4lo4?si=jU_Zp9EltkSqp5OG')
+      ),
+      `missing link for ${command}`
+    );
+    assert.ok(!res.nextState.terminalLines.some((l) => l.kind === 'error'));
+  }
+
+  // All bonus commands are case-insensitive
+  for (const command of ['MATRIX', 'MaTrIx']) {
+    const res = processTerminalInput(base, command);
+    assert.equal(res.nextState.matrixActive, true);
+  }
+  for (const command of ['SNOW', 'Snow']) {
+    const res = processTerminalInput(base, command);
+    assert.equal(res.nextState.snowActive, true);
+  }
+  for (const command of ['LIGHTS', 'Garland']) {
+    const res = processTerminalInput(base, command);
+    assert.equal(res.nextState.garlandActive, true);
+  }
+  for (const command of ['HELLO', 'Fsociety', 'IDDQD', 'IdDqD']) {
+    const res = processTerminalInput(base, command);
+    assert.ok(!res.nextState.terminalLines.some((l) => l.kind === 'error'));
+  }
+  const loveUpper = processTerminalInput(base, 'Love');
+  assert.ok(
+    loveUpper.nextState.terminalLines.some((l) =>
+      l.text.includes("Try 'sudo apt-get install feelings'")
+    )
+  );
+  const redWheel = runCmds(base, ['RedWheelbarrow']).state;
+  assert.ok(redWheel.terminalLines.some((l) => l.text.includes('so much depends')));
+  const csBase = runCmds(base, ['ssh e_maint@10.30.14.30', 'ecorp#2015!cs30']).state;
+  for (const command of ['WHITEROSE', 'WhiteRose']) {
+    const res = processTerminalInput(csBase, command);
+    assert.ok(res.nextState.terminalLines.some((l) => l.text.includes('Time is a construct')));
+  }
+
+  // christmas / christmasu / рождество print the animated green ASCII art line directly into terminal output
+  for (const command of [
+    'christmas',
+    'CHRISTMAS',
+    'ChristmasU',
+    'CHRISTMASU',
+    'рождество',
+    'Рождество',
+    'РОЖДЕСТВО',
+  ]) {
+    const res = processTerminalInput(base, command);
+    const artLine = res.nextState.terminalLines.find((l) => l.kind === 'christmas');
+    assert.ok(artLine, `${command} should add a christmas output block`);
+    assert.ok(artLine?.text.includes('__  __ _____ ____'));
+    assert.ok(artLine?.text.includes('____ _   _ ____'));
+    assert.ok(artLine?.text.includes('~~~~'));
+    assert.equal(res.nextState.ending, null);
+  }
+
+  // Soundpad command aliases (case-insensitive)
+  for (const command of [
+    'autism',
+    'AUTISM',
+    'аутизм',
+    'Аутизм',
+    'АУТИЗМ',
+    'щперма',
+    'Щперма',
+    'ЩПЕРМА',
+    'awootism',
+    'Awootism',
+    'AWOOTISM',
+  ]) {
+    const res = processTerminalInput(base, command);
+    assert.equal(res.playSoundpad, true, command);
+    assert.ok(res.nextState.unlockedAchievements.includes('ach-awootism'), command);
+  }
+  assert.equal(
+    ALL_ACHIEVEMENTS.find((a) => a.id === 'ach-awootism')?.title,
+    'Awootism'
+  );
+  assert.equal(
+    ALL_ACHIEVEMENTS.find((a) => a.id === 'ach-awootism')?.subtitle,
+    'Give your bracelet a tug.'
+  );
+  assert.equal(processTerminalInput(base, 'autism').nextState.ending, null);
+
+  // Soundpad random picker avoids repeating a sound within 30 inputs
+  const soundpadPool = Array.from({ length: 40 }, (_, i) => `sound-${i}.mp3`);
+  let recent: string[] = [];
+  let seed = 123456789;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const history: string[] = [];
+  for (let i = 0; i < 200; i += 1) {
+    const picked = pickSoundpadUrl(soundpadPool, recent, rng);
+    assert.ok(picked);
+    history.push(picked!.url);
+    recent = picked!.recent;
+  }
+  for (let i = 0; i < history.length; i += 1) {
+    const previousIndex = history.lastIndexOf(history[i], i - 1);
+    if (previousIndex >= 0 && previousIndex < i) {
+      assert.ok(i - previousIndex >= 30, `sound repeated too soon at ${i}`);
+    }
+  }
+
+  // 67 / sixseven plays a fixed sound and unlocks the 67 achievement
+  for (const command of ['67', 'sixseven', 'SIXSEVEN', 'SixSeven']) {
+    const res = processTerminalInput(base, command);
+    assert.equal(res.playSoundpadFile, '67-on-a-merry-rizzmass.mp3', command);
+    assert.ok(res.nextState.unlockedAchievements.includes('ach-67'), command);
+    const artLine = res.nextState.terminalLines.find((l) => l.kind === 'sixseven');
+    assert.ok(artLine, `${command} should add a sixseven animation block`);
+    assert.ok(artLine?.text.includes('************'));
+  }
+  assert.equal(ALL_ACHIEVEMENTS.find((a) => a.id === 'ach-67')?.title, '67');
+  assert.equal(
+    ALL_ACHIEVEMENTS.find((a) => a.id === 'ach-67')?.subtitle,
+    '67 67 67 69 67 67 67'
+  );
+
+  // New Year 2027 two-frame ASCII animation command aliases (case-insensitive)
+  for (const command of ['2027', 'newyear', 'NEWYEAR', 'new year', 'New   Year']) {
+    const res = processTerminalInput(base, command);
+    const line = res.nextState.terminalLines.find((l) => l.kind === 'newyear');
+    assert.ok(line, `${command} should add a newyear output block`);
+    assert.ok(line?.text.includes('HAPPY NEW YEAR 2027'));
+  }
+
+  // Russian phrase Easter eggs (case-insensitive, punctuation variants)
+  for (const command of ['записки нет', 'Записки Нет', 'ЗАПИСКИ НЕТ']) {
+    const res = processTerminalInput(base, command);
+    assert.ok(
+      res.nextState.terminalLines.some((l) => l.text === 'пиписки нет'),
+      `missing reply for ${command}`
+    );
+    assert.ok(
+      res.nextState.unlockedAchievements.includes('ach-no-achievement'),
+      `missing No Achievement for ${command}`
+    );
+  }
+  for (const command of [
+    'ну что спать',
+    'Ну что, спать',
+    'НУ ЧТО СПАТЬ?',
+    'ну что, спать?',
+    '  ну   что ,  спать ?  ',
+  ]) {
+    const res = processTerminalInput(base, command);
+    assert.ok(
+      res.nextState.terminalLines.some((l) => l.text === 'zzzzzz'),
+      `missing reply for ${command}`
+    );
+    assert.ok(
+      res.nextState.unlockedAchievements.includes('ach-oyasumi-pahom'),
+      `missing Oyasumi, Pahom achievement for ${command}`
+    );
+  }
+  for (const command of ['bakamitai', 'BakaMitai', 'BAKAMITAI']) {
+    const res = processTerminalInput(base, command);
+    assert.ok(
+      res.nextState.terminalLines.some((l) => l.text === 'you really hafta play yakuza 0!'),
+      `missing reply for ${command}`
+    );
+  }
+
+  // Triforce command aliases (case-insensitive, Russian variants included)
+  for (const command of ['zelda', 'Zelda', 'ЗЕЛЬДА', 'triforce', 'TriForce', 'ТРИФОРС']) {
+    const res = processTerminalInput(base, command);
+    const rendered = res.nextState.terminalLines.slice(-2).map((l) => stripAnsi(l.text));
+    assert.deepEqual(rendered, [' ▲', '▲ ▲'], `missing triforce for ${command}`);
+  }
+});
+
+test('Ending D requires every clue from the Elliot protocol; missing one falls back to B or disconnect', () => {
+  const base = createInitialGameState('admin');
+  const connect = ['ssh e_maint@10.30.14.30', 'ecorp#2015!cs30'];
+  const info = 'astsu -info -backup -short';
+  const ps = 'ps aux|grep root';
+  const list = 'astu -ls ./root/fsociety/ -a';
+  const readReadme = ['sudo cat /root/fsociety/readme.txt', 'ecorp#2015!cs30'];
+
+  // Alternative regular commands (ps aux, ls -la, more) also count for the protocol
+  const altFull = runCmds(base, [
+    ...connect,
+    'astsu -info',
+    'ps aux',
+    'sudo ls -la /root/fsociety',
+    'ecorp#2015!cs30',
+    'sudo more /root/fsociety/readme.txt',
+    'exit',
+  ]).state;
+  assert.equal(altFull.ending, 'D');
+  assert.ok(altFull.unlockedAchievements.includes('ach-elliot-protocol'));
+
+  // Missing astsu -info -> ordinary leave ending B
+  const noInfo = runCmds(base, [...connect, ps, list, ...readReadme, 'exit']).state;
+  assert.equal(noInfo.ending, 'B');
+
+  // Missing process check -> B
+  const noPs = runCmds(base, [...connect, info, list, ...readReadme, 'exit']).state;
+  assert.equal(noPs.ending, 'B');
+
+  // Missing /root/fsociety inspection -> B
+  const noList = runCmds(base, [...connect, info, ps, ...readReadme, 'exit']).state;
+  assert.equal(noList.ending, 'B');
+
+  // Missing readme.txt reading -> no ending at all, just disconnect back to LIB-WEB-01
+  const noReadme = runCmds(base, [...connect, info, ps, list, 'exit']).state;
+  assert.equal(noReadme.ending, null);
+  assert.equal(noReadme.activeServer, 'LIB-WEB-01');
+});
+
+test('Ending D respects originals integrity and Ending C priority', () => {
+  const base = createInitialGameState('admin');
+  const protocol = [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'astsu -info',
+    'ps aux|grep root',
+    'astu -ls ./root/fsociety/ -a',
+  ];
+  const readReadme = ['sudo cat /root/fsociety/readme.txt', 'ecorp#2015!cs30'];
+
+  // Full protocol + verified copy in vault -> C takes priority over D
+  const withCopy = runCmds(base, [
+    ...protocol,
+    ...readReadme,
+    'sudo cp /root/fsociety/* /home/e_maint/vault/',
+    'exit',
+  ]).state;
+  assert.equal(withCopy.ending, 'C');
+
+  // Full protocol + deleting /root/fsociety -> Ending A triggers immediately, never D
+  const deleted = runCmds(base, [
+    ...protocol,
+    ...readReadme,
+    'sudo rm -rf /root/fsociety',
+    'exit',
+  ]).state;
+  assert.equal(deleted.ending, 'A');
+
+  // Full protocol with a damaged original (empty readme.txt) -> no ending / no D
+  let damaged = runCmds(base, [...protocol, ...readReadme]).state;
+  const wipedReadme = saveNanoFile(damaged, '/root/fsociety/readme.txt', '', 'root');
+  assert.equal(wipedReadme.ok, true);
+  if (wipedReadme.ok) damaged = wipedReadme.nextState;
+  assert.equal(damaged.ending, null);
+  const exitedDamaged = runCmds(damaged, ['exit']).state;
+  assert.equal(exitedDamaged.ending, null);
+  assert.equal(exitedDamaged.activeServer, 'LIB-WEB-01');
+
+  // Full protocol + wiping BOTH originals -> Ending A on save, not D
+  let wipedBoth = runCmds(base, [...protocol, ...readReadme]).state;
+  const wipeA = saveNanoFile(wipedBoth, '/root/fsociety/readme.txt', '', 'root');
+  assert.equal(wipeA.ok, true);
+  if (wipeA.ok) wipedBoth = wipeA.nextState;
+  assert.equal(wipedBoth.ending, null);
+  const wipeB = saveNanoFile(wipedBoth, '/root/fsociety/fsociety00.dat', '', 'root');
+  assert.equal(wipeB.ok, true);
+  if (wipeB.ok) wipedBoth = wipeB.nextState;
+  assert.equal(wipedBoth.ending, 'A');
+  const exitedBoth = runCmds(wipedBoth, ['exit']).state;
+  assert.equal(exitedBoth.ending, 'A');
+});
+
+test('Ending D updates achievements, toast queue and archive correctly (stacking with HACKERMAN)', () => {
+  const sequence = [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'astsu -info',
+    'ps aux|grep root',
+    'astu -ls ./root/fsociety/ -a',
+    'sudo more /root/fsociety/readme.txt',
+    'ecorp#2015!cs30',
+    'exit',
+  ];
+
+  const fast = runCmds(createInitialGameState('admin'), sequence).state;
+  assert.equal(fast.ending, 'D');
+  assert.deepEqual(fast.unlockedAchievements, ['ach-elliot-protocol', 'ach-hackerman']);
+  assert.equal(fast.activeToastId, 'ach-elliot-protocol');
+  assert.deepEqual(fast.pendingToastIds, ['ach-hackerman']);
+
+  const archived = mergeAchievementsIntoArchive(
+    {},
+    fast.unlockedAchievements,
+    '2026-12-27T00:00:00.000Z'
+  );
+  assert.deepEqual(Object.keys(archived.archive).sort(), [
+    'ach-elliot-protocol',
+    'ach-hackerman',
+  ]);
+
+  // Slower than 15 minutes: Ending D unlocks only its own achievement
+  const slowStart = {
+    ...createInitialGameState('admin'),
+    runStartedAt: Date.now() - 16 * 60 * 1000,
+  };
+  const slow = runCmds(slowStart, sequence).state;
+  assert.equal(slow.ending, 'D');
+  assert.deepEqual(slow.unlockedAchievements, ['ach-elliot-protocol']);
+  assert.equal(slow.activeToastId, 'ach-elliot-protocol');
+  assert.deepEqual(slow.pendingToastIds, []);
+});
+
 test('HACKERMAN unlocks for runs under 15 minutes and stacks with the ending achievement', () => {
   const fast = runCmds(createInitialGameState('admin'), [
     'ssh e_maint@10.30.14.30',
@@ -1370,7 +1835,14 @@ test('HACKERMAN unlocks for runs under 15 minutes and stacks with the ending ach
   );
   assert.deepEqual(Object.keys(merged.archive).sort(), ['ach-hackerman', 'ach-leave-me-here']);
   assert.ok(ALL_ACHIEVEMENTS.some((a) => a.id === 'ach-hackerman' && a.title === 'HACKERMAN'));
-  assert.equal(ALL_ACHIEVEMENTS.length, 5);
+  assert.equal(ALL_ACHIEVEMENTS.length, 22);
+  assert.ok(ALL_ACHIEVEMENTS.some((a) => a.id === 'ach-oyasumi-pahom'));
+  assert.ok(ALL_ACHIEVEMENTS.some((a) => a.id === 'ach-no-achievement'));
+  assert.ok(ALL_ACHIEVEMENTS.some((a) => a.id === 'ach-hello-friend' && a.title === 'Hello, Friend'));
+  assert.equal(
+    ALL_ACHIEVEMENTS.find((a) => a.id === 'ach-leave-me-here')?.title,
+    'Leave Me Here'
+  );
 
   // Slower than 15 minutes: only the ending achievement, empty toast queue
   const slowStart = {
@@ -1564,4 +2036,194 @@ test('CS30 runs the full 2015 E-CORP service stack and systemctl updates it', ()
   assert.ok(!afterOut.includes('/var/lib/redis/dump.rdb'));
 });
 
+test('read-only iptables inspection: legacy-only, f2b/docker/backup rules follow service state', () => {
+  const libBase = createInitialGameState('admin');
+  const csBase = runCmds(libBase, ['ssh e_maint@10.30.14.30', 'ecorp#2015!cs30']).state;
+
+  const capture = (
+    start: ReturnType<typeof createInitialGameState>,
+    cmds: string[]
+  ): string => {
+    const res = runCmds(start, cmds);
+    return stripAnsi(
+      res.state.terminalLines.slice(start.terminalLines.length).map((l) => l.text).join('\n')
+    );
+  };
+
+  // nft is not installed on either 2009/2015 host (legacy iptables only)
+  const libOut = capture(libBase, [
+    'iptables -L -n -v --line-numbers',
+    'iptables -S',
+    'iptables -S -t nat',
+    'iptables-save -t filter',
+    'nft list ruleset',
+    'which nft iptables',
+  ]);
+  assert.ok(libOut.includes('Chain INPUT (policy DROP'));
+  assert.ok(libOut.includes('tcp dpt:80'));
+  assert.ok(libOut.includes('-A OUTPUT -d 10.30.14.30/32 -o tun0 -p tcp -m tcp --dport 5432 -j ACCEPT'));
+  assert.ok(libOut.includes('--to-source 10.30.0.18'));
+  assert.ok(libOut.includes('*filter'));
+  assert.ok(libOut.includes('# Generated by iptables-save v1.4.2'));
+  assert.ok(!libOut.includes('f2b-'));
+  assert.ok(!libOut.includes('Permission denied'));
+  assert.ok(libOut.includes('-bash: nft: command not found'));
+  assert.ok(libOut.includes('which: no nft in'));
+  assert.ok(libOut.includes('/sbin/iptables'));
+
+  // Modifying firewall commands are refused read-only on both servers
+  const libModify = capture(libBase, ['iptables -A INPUT -p tcp --dport 25 -j ACCEPT']);
+  assert.ok(libModify.includes('iptables: Operation not permitted in restricted maintenance shell'));
+
+  // CS30: legacy iptables with fail2ban + Docker chains, and no nftables
+  const csOut = capture(csBase, [
+    'iptables -L -n -v --line-numbers',
+    'iptables -S',
+    'iptables -t nat -L -n -v',
+    'iptables-save',
+    'nft list ruleset',
+    'which nft',
+  ]);
+  assert.ok(csOut.includes('Chain f2b-sshd (1 references)'));
+  assert.ok(csOut.includes('Chain f2b-ecorp-api (1 references)'));
+  assert.ok(csOut.includes('multiport dports 22'));
+  assert.ok(csOut.includes('Chain DOCKER (1 references)'));
+  assert.ok(csOut.includes('-A FORWARD -o docker0 -j DOCKER'));
+  assert.ok(csOut.includes('-A FORWARD -o docker0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'));
+  assert.ok(csOut.includes('-A FORWARD -i docker0 ! -o docker0 -j ACCEPT'));
+  assert.ok(csOut.includes('-A POSTROUTING -s 172.17.0.0/16 ! -o docker0 -j MASQUERADE'));
+  assert.ok(csOut.includes('!docker0'));
+  assert.ok(csOut.includes('172.17.0.0/16'));
+  assert.ok(csOut.includes(':DOCKER - [0:0]'));
+  assert.ok(!csOut.includes('DNAT'));
+  assert.ok(!csOut.includes('--to-destination 127.0.0.1:5432'));
+  assert.ok(!csOut.includes('to:127.0.0.1:5432'));
+  assert.ok(csOut.includes('-bash: nft: command not found'));
+  assert.ok(csOut.includes('which: no nft in'));
+  assert.ok(!csOut.includes('/usr/sbin/nft'));
+
+  const csModify = capture(csBase, ['iptables -F']);
+  assert.ok(csModify.includes('iptables: Operation not permitted in E-CORP maintenance sandbox'));
+
+  // Stopping fail2ban removes f2b-* chains and INPUT jumps; Docker rules stay
+  const csStopped = runCmds(csBase, [
+    'sudo systemctl stop fail2ban.service',
+    'ecorp#2015!cs30',
+    'iptables -L -n',
+    'iptables -S',
+  ]).state;
+  const stoppedOut = stripAnsi(
+    csStopped.terminalLines.slice(csBase.terminalLines.length).map((l) => l.text).join('\n')
+  );
+  assert.equal(csStopped.services.BKUW300PS345672['fail2ban.service'].activeState, 'inactive');
+  assert.ok(!stoppedOut.includes('f2b-'));
+  assert.ok(stoppedOut.includes('Chain INPUT (policy DROP'));
+  assert.ok(stoppedOut.includes('Chain DOCKER (1 references)'));
+
+  // Stopping Docker removes the DOCKER chain, FORWARD jumps and NAT MASQUERADE rule
+  const dockerStopped = runCmds(csBase, [
+    'sudo systemctl stop docker.service',
+    'ecorp#2015!cs30',
+    'iptables -L -n -v',
+    'iptables -S -t nat',
+  ]).state;
+  const dockerOut = stripAnsi(
+    dockerStopped.terminalLines.slice(csBase.terminalLines.length).map((l) => l.text).join('\n')
+  );
+  assert.equal(dockerStopped.services.BKUW300PS345672['docker.service'].activeState, 'inactive');
+  assert.ok(!dockerOut.includes('Chain DOCKER'));
+  assert.ok(!dockerOut.includes('docker0'));
+  assert.ok(!dockerOut.includes('MASQUERADE'));
+
+  // Disabling library-backup removes the tun0 replication rules on LIB-WEB-01
+  const libDisabled = runCmds(libBase, [
+    'sudo systemctl disable library-backup',
+    'wcpl-legacy',
+    'iptables -S',
+    'iptables -S -t nat',
+  ]).state;
+  const disabledOut = stripAnsi(
+    libDisabled.terminalLines.slice(libBase.terminalLines.length).map((l) => l.text).join('\n')
+  );
+  assert.equal(libDisabled.services['LIB-WEB-01']['library-backup.service'].enabled, false);
+  assert.ok(!disabledOut.includes('tun0'));
+  assert.ok(!disabledOut.includes('--to-source 10.30.0.18'));
+});
+
+test('car quiz shuffles questions/options, explains every wrong choice, and routes #/quiz', () => {
+  assert.equal(CAR_QUIZ_QUESTIONS.length, 5);
+  assert.deepEqual(
+    CAR_QUIZ_QUESTIONS.map((q) => q.answer).sort(),
+    ['2101', '2103', '2106', '2107', '2108']
+  );
+
+  // Deterministic RNG to verify shuffling preserves every question and all 4 options
+  let seed = 42;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const shuffled = createShuffledQuiz(rng);
+  assert.equal(shuffled.length, 5);
+  assert.deepEqual(
+    shuffled.map((q) => q.answer).sort(),
+    ['2101', '2103', '2106', '2107', '2108']
+  );
+
+  for (const q of CAR_QUIZ_QUESTIONS) {
+    assert.equal(q.options.length, 4);
+    assert.equal(new Set(q.options).size, 4);
+    assert.ok(q.options.includes(q.answer as typeof q.options[number]));
+    assert.equal(q.imagePath, `assets/cars/${q.answer}.jpg`);
+
+    const shuffledMatch = shuffled.find((s) => s.id === q.id)!;
+    assert.deepEqual([...shuffledMatch.options].sort(), [...q.options].sort());
+
+    const okFb = getOptionFeedback(q, q.answer);
+    assert.equal(okFb.isCorrect, true);
+    assert.ok(okFb.explanation.length > 20);
+
+    for (const opt of q.options) {
+      if (opt === q.answer) continue;
+      assert.ok(
+        typeof q.differencesByGuess[opt] === 'string' &&
+          q.differencesByGuess[opt].length > 20,
+        `Missing explanation for ${opt} on ${q.answer}`
+      );
+      const wrongFb = getOptionFeedback(q, opt);
+      assert.equal(wrongFb.isCorrect, false);
+      assert.equal(wrongFb.correctAnswer, q.answer);
+      assert.equal(wrongFb.selectedAnswer, opt);
+      assert.ok(wrongFb.title.includes(q.answer));
+      assert.ok(wrongFb.title.includes(opt));
+    }
+  }
+
+  // Score calculation and every result tier (0..5)
+  const answersAllRight = Object.fromEntries(
+    CAR_QUIZ_QUESTIONS.map((q) => [q.id, q.answer])
+  );
+  assert.equal(calculateQuizScore(CAR_QUIZ_QUESTIONS, answersAllRight), 5);
+  for (let s = 0; s <= 5; s++) {
+    const summary = getQuizResultSummary(s, 5);
+    assert.equal(summary.score, s);
+    assert.equal(summary.total, 5);
+    assert.ok(summary.heading.length > 0);
+    assert.ok(summary.message.length > 20);
+    if (s === 5) {
+      assert.ok(summary.message.includes('Certified classic Lada expert!'));
+      assert.ok(
+        summary.message.includes(
+          "Promo Code: IDDQD — unlocks a second opinion when you're stuck"
+        )
+      );
+    } else {
+      assert.ok(summary.message.includes('Score 5/5 to unlock Oak Street bonus slips'));
+    }
+  }
+
+  // Hash route #/quiz must be valid and not treated as a 404
+  assert.equal(detectHashSection('#/quiz'), 'quiz');
+  assert.equal(detectNotFoundPath('/', '#/quiz', 'localhost'), null);
+});
 

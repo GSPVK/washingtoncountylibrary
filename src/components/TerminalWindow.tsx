@@ -6,7 +6,11 @@ import { getServerConfig } from '../engine/network';
 import { getPromptParts, NanoLaunchSpec } from '../engine/terminalEngine';
 import { GameState, LiveMonitorSpec, PromptParts, ServerId, TerminalLine } from '../engine/types';
 import { listDirectory, normalizePath } from '../engine/vfs';
+import { ChristmasArt } from './ChristmasArt';
+import { NewYearArt } from './NewYearArt';
+import { SixSevenArt } from './SixSevenArt';
 import { DosThoughtModal } from './DosThoughtModal';
+import { HolidayGarland } from './HolidayGarland';
 import { HtopView } from './HtopView';
 import { LiveMonitorView } from './LiveMonitorView';
 import { NanoEditor } from './NanoEditor';
@@ -90,6 +94,8 @@ const KNOWN_COMMANDS = [
   'nano',
   'ip',
   'netstat',
+  'iptables',
+  'iptables-save',
   'iftop',
   'nload',
   'ping',
@@ -258,6 +264,30 @@ const TerminalLineRow = React.memo(function TerminalLineRow({
     );
   }
 
+  if (line.kind === 'christmas') {
+    return (
+      <div data-line-kind="christmas" className="my-1">
+        <ChristmasArt text={line.text} />
+      </div>
+    );
+  }
+
+  if (line.kind === 'newyear') {
+    return (
+      <div data-line-kind="newyear" className="my-1">
+        <NewYearArt />
+      </div>
+    );
+  }
+
+  if (line.kind === 'sixseven') {
+    return (
+      <div data-line-kind="sixseven" className="my-1">
+        <SixSevenArt />
+      </div>
+    );
+  }
+
   let colorClass = 'text-[#d9e2ec]';
   if (line.kind === 'error') colorClass = 'text-[#f87171]';
   else if (line.kind === 'system')
@@ -323,6 +353,7 @@ export function TerminalWindow({
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const snowCanvasRef = useRef<HTMLCanvasElement>(null);
   const draggedSelectionRef = useRef(false);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -449,6 +480,109 @@ export function TerminalWindow({
       resizeObserver?.disconnect();
     };
   }, [state.matrixActive, activeNano, activeHtop, activeMonitor]);
+
+  // Terminal snowfall background canvas when `snow` hidden command is active
+  useEffect(() => {
+    if (!state.snowActive || activeNano || activeHtop || activeMonitor) return;
+    const canvas = snowCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    let width = 1;
+    let height = 1;
+    let flakes: Array<{
+      x: number;
+      y: number;
+      r: number;
+      vy: number;
+      vx: number;
+      phase: number;
+      swayAmp: number;
+      alpha: number;
+    }> = [];
+
+    const seedFlakes = () => {
+      const count = Math.max(36, Math.min(120, Math.round((width * height) / 9000)));
+      flakes = Array.from({ length: count }, () => ({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        r: 0.8 + Math.random() * 2,
+        vy: 22 + Math.random() * 38,
+        vx: -10 + Math.random() * 20,
+        phase: Math.random() * Math.PI * 2,
+        swayAmp: 6 + Math.random() * 14,
+        alpha: 0.35 + Math.random() * 0.45,
+      }));
+    };
+
+    const resize = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      width = Math.max(1, parent.clientWidth);
+      height = Math.max(1, parent.clientHeight);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      seedFlakes();
+    };
+    resize();
+    const parent = canvas.parentElement;
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && parent ? new ResizeObserver(resize) : null;
+    resizeObserver?.observe(parent ?? canvas);
+    window.addEventListener('resize', resize);
+
+    const draw = (dt: number) => {
+      ctx.clearRect(0, 0, width, height);
+      for (const flake of flakes) {
+        flake.phase += dt * 0.0017;
+        flake.x += (flake.vx + Math.sin(flake.phase) * flake.swayAmp) * dt * 0.001;
+        flake.y += flake.vy * dt * 0.001;
+        if (flake.y - flake.r > height) {
+          flake.y = -flake.r;
+          flake.x = Math.random() * width;
+        }
+        if (flake.x < -flake.r) flake.x = width + flake.r;
+        if (flake.x > width + flake.r) flake.x = -flake.r;
+        ctx.beginPath();
+        ctx.fillStyle = `rgba(226, 236, 248, ${flake.alpha})`;
+        ctx.arc(flake.x, flake.y, flake.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    if (prefersReduced) {
+      draw(0);
+      return () => {
+        window.removeEventListener('resize', resize);
+        resizeObserver?.disconnect();
+      };
+    }
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(50, now - lastTime);
+      lastTime = now;
+      if (typeof document === 'undefined' || !document.hidden) {
+        draw(dt);
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+    rafId = window.requestAnimationFrame(step);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+      resizeObserver?.disconnect();
+    };
+  }, [state.snowActive, activeNano, activeHtop, activeMonitor]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -589,7 +723,7 @@ export function TerminalWindow({
       >
       {/* Window Title Bar */}
       <div
-        className={`flex items-center justify-between gap-3 px-3 py-2 select-none ${
+        className={`relative z-20 flex items-center justify-between gap-3 px-3 py-2 select-none ${
           isEcorpTheme
             ? 'border-b border-[#1f2633] bg-[#0e121a] text-[#d1d5db]'
             : 'wcpl-panel-header border-b border-[#163460] text-white'
@@ -643,6 +777,23 @@ export function TerminalWindow({
             </button>
           )}
         </div>
+
+        {state.garlandActive && (
+          <div
+            data-testid="terminal-garland"
+            className="pointer-events-none absolute inset-x-0 top-full z-30 flex h-[24px] w-full overflow-hidden"
+          >
+            {Array.from({ length: 10 }, (_, index) => (
+              <div
+                key={index}
+                data-testid="terminal-garland-tile"
+                className="relative h-full w-[420px] max-w-[88vw] shrink-0 overflow-hidden"
+              >
+                <HolidayGarland interactive={false} bulbCount={12} sagCount={3} />
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Terminal Output Viewport or GNU nano Interactive Editor */}
@@ -682,6 +833,14 @@ export function TerminalWindow({
                 data-testid="matrix-canvas"
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 h-full w-full"
+              />
+            )}
+            {state.snowActive && (
+              <canvas
+                ref={snowCanvasRef}
+                data-testid="snow-canvas"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-[5] h-full w-full"
               />
             )}
 

@@ -14,7 +14,7 @@
     "B": {
       "id": "ach-leave-me-here",
       "endingId": "B",
-      "title": "Hello, Friend",
+      "title": "Leave Me Here",
       "subtitle": "You chose not to look away.",
       "lines": [
         "You chose not to look away.",
@@ -53,6 +53,144 @@
         "You surprise me.",
         "Finished in under 15 minutes."
       ]
+    },
+    {
+      "id": "ach-root-gspvk",
+      "title": "Root of All gspvk",
+      "subtitle": "You actually hacked me.",
+      "lines": [
+        "Wait... that's MY account. Fair enough. I guess I really left the door unlocked for you."
+      ]
+    },
+    {
+      "id": "ach-network-enjoyer",
+      "title": "Network Enjoyer",
+      "subtitle": "Inspecting the packets.",
+      "lines": [
+        "Most people just look for passwords. You went straight for the firewall rules. Respect."
+      ]
+    },
+    {
+      "id": "ach-task-manager",
+      "title": "Task Manager Enjoyer",
+      "subtitle": "Watching the bars bounce.",
+      "lines": [
+        "CPU, RAM, uptime — everything looks calm enough. Now try pressing q before you forget what you came here for."
+      ]
+    },
+    {
+      "id": "ach-holiday-spirit",
+      "title": "Holiday Spirit",
+      "subtitle": "Decked out the whole portal.",
+      "lines": [
+        "Snow falling, garland blinking. E-CORP may own the servers, but December belongs to us."
+      ]
+    },
+    {
+      "id": "ach-okarina",
+      "title": "Okarina",
+      "subtitle": "It's dangerous to ssh alone.",
+      "lines": [
+        "You found the Triforce inside a municipal library server. Link would be proud. Probably."
+      ]
+    },
+    {
+      "id": "ach-ytp-enjoyer",
+      "title": "YTP Enjoyer",
+      "subtitle": "Peak internet culture.",
+      "lines": [
+        "You know the lore. You typed the forbidden word. We are not explaining this one to E-CORP HR."
+      ]
+    },
+    {
+      "id": "ach-real-yakuza",
+      "title": "Real Yakuza Wear Thigh Highs",
+      "subtitle": "Dame da ne, dame yo...",
+      "lines": [
+        "Staring at a terminal screen at 2 AM, singing into a photo of your own server logs."
+      ]
+    },
+    {
+      "id": "ach-dependency-missing",
+      "title": "Dependency Missing",
+      "subtitle": "Unable to locate package feelings.",
+      "lines": [
+        "Even root privileges can't fix everything. Still worth a try."
+      ]
+    },
+    {
+      "id": "ach-second-opinion",
+      "title": "Second Opinion",
+      "subtitle": "God mode won't save you here.",
+      "lines": [
+        "You typed the old cheat code and got a voice inside your head instead of invincibility."
+      ]
+    },
+    {
+      "id": "ach-nice-try",
+      "title": "Nice Try",
+      "subtitle": "Not today, chaos goblin.",
+      "lines": [
+        "Some men just want to watch the filesystem burn. The server politely declined."
+      ]
+    },
+    {
+      "id": "ach-time-circle",
+      "title": "Time Is a Flat Circle",
+      "subtitle": "So much depends on every minute.",
+      "lines": [
+        "You found both quiet echoes — one on the library box, one deep inside CS30."
+      ]
+    },
+    {
+      "id": "ach-ghost-in-the-wire",
+      "title": "Ghost in the Wire",
+      "subtitle": "Zero watchdog alerts forwarded.",
+      "lines": [
+        "You silenced the watcher before making your move. Clean work."
+      ]
+    },
+    {
+      "id": "ach-oyasumi-pahom",
+      "title": "Oyasumi, Pahom",
+      "subtitle": "Good night, Pahom.",
+      "lines": [
+        "\"Ну что, спать?\" — yeah. The terminal can wait until morning.",
+        "Somewhere beyond the server room, a green elephant turns off the lights."
+      ]
+    },
+    {
+      "id": "ach-no-achievement",
+      "title": "No Achievement",
+      "subtitle": "Beds empty! No note! Car gone!",
+      "lines": [
+        "You could've died! You could've been killed! I don't blame you, Alivka.",
+        "No note, no achievement. (Except this one. Please don't tell Mrs. Weasley.)"
+      ]
+    },
+    {
+      "id": "ach-hello-friend",
+      "title": "Hello, Friend",
+      "subtitle": "Which one is at the keyboard?",
+      "lines": [
+        "Wait — that's still just you talking to yourself in a dark room. Good to see both of you made it."
+      ]
+    },
+    {
+      "id": "ach-awootism",
+      "title": "Awootism",
+      "subtitle": "Give your bracelet a tug.",
+      "lines": [
+        "Give your bracelet a tug."
+      ]
+    },
+    {
+      "id": "ach-67",
+      "title": "67",
+      "subtitle": "67 67 67 69 67 67 67",
+      "lines": [
+        "67 67 67 69 67 67 67"
+      ]
     }
   ],
   "endings": {
@@ -70,7 +208,7 @@
     },
     "C": {
       "title": "Ending C - The Third Option",
-      "headline": "Originals Intact, Encrypted Mirror Archived",
+      "headline": "Originals Intact, Verified Mirror Archived",
       "summary": "You refused both blind erasure and passive silence. The original fsociety files remain at /root/fsociety/, while your verified copy sits safely tucked away in a separate directory.",
       "epilogue": "If E-CORP ever sweeps /root/, the spark survives elsewhere."
     },

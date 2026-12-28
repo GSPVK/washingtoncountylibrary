@@ -15,7 +15,10 @@ import buildingImg from '../assets/images/library_building_banner_1798272000043.
 import coverClockworkImg from '../assets/images/book_cover_clockwork_1798272000748.jpg';
 import coverSimulacraImg from '../assets/images/book_cover_simulacra_1798272000116.jpg';
 import videoThumbImg from '../assets/images/video_thumb_quotes_1798272001314.jpg';
+import { optionalAssets } from '../utils/optionalAssets';
 import booksData from '../data/books.json';
+
+const { xmastreeGif, snowmanGif, christmasGif, offerGif } = optionalAssets;
 import {
   CatalogBookRecord,
   DEFAULT_GUESTBOOK_ENTRIES,
@@ -29,6 +32,7 @@ import {
 } from '../engine/libraryEasterEggs';
 import { getAppRootPath, getBasePath } from '../engine/routing';
 import { GameState, LibraryEasterEggState, LibrarySection } from '../engine/types';
+import { CarQuizView } from './CarQuizView';
 import { HolidayGarland } from './HolidayGarland';
 import { LibraryLogo } from './LibraryLogo';
 
@@ -49,10 +53,72 @@ const NAV_ITEMS: Array<{ id: LibrarySection; label: string; tabLabel: string }> 
   { id: 'home', label: 'Home & Notices', tabLabel: 'Home' },
   { id: 'catalog', label: 'Online Catalog', tabLabel: 'Online Catalog' },
   { id: 'staff-picks', label: 'Staff Picks', tabLabel: 'Staff Picks' },
-  { id: 'quotes', label: 'Top 10 Literary Quotes', tabLabel: 'Literary Quotes' },
+  { id: 'quotes', label: 'Literary Quotes', tabLabel: 'Literary Quotes' },
   { id: 'news', label: 'News & IT Bulletins', tabLabel: 'News & Bulletins' },
   { id: 'guestbook', label: 'Reader Guestbook', tabLabel: 'Guestbook' },
   { id: 'contact', label: 'Hours & Contact', tabLabel: 'Hours & Contact' },
+  { id: 'site-map', label: 'Site Map', tabLabel: 'Site Map' },
+  { id: 'quiz', label: 'Quiz!', tabLabel: 'Quiz!' },
+];
+
+const SITE_MAP_ENTRIES: Array<{
+  id: LibrarySection;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'home',
+    label: 'Home & Notices',
+    description:
+      'Main branch welcome notice, library news highlights, featured popular books, and seasonal displays.',
+  },
+  {
+    id: 'catalog',
+    label: 'Online Catalog (OPAC)',
+    description:
+      'Search the Online Public Access Catalog by title, author, category, or call number and inspect book details.',
+  },
+  {
+    id: 'staff-picks',
+    label: 'Staff Picks',
+    description:
+      'Seasonal reading recommendations and notable passages selected by WCPL librarians and volunteers.',
+  },
+  {
+    id: 'quotes',
+    label: 'Literary Quotes',
+    description:
+      'Local Reading Room media showcase featuring archived quotes and notable passages from the collection.',
+  },
+  {
+    id: 'news',
+    label: 'News & IT Bulletins',
+    description:
+      'Branch announcements, municipal hosting notices, holiday hours, and archived bulletins.',
+  },
+  {
+    id: 'guestbook',
+    label: 'Reader Guestbook',
+    description:
+      'Notes, reading recommendations, and greetings left by visitors to the Washington County Public Library.',
+  },
+  {
+    id: 'contact',
+    label: 'Hours & Contact',
+    description:
+      'Main Branch hours, street address, telephone numbers, and departmental contact information.',
+  },
+  {
+    id: 'site-map',
+    label: 'Site Map',
+    description: 'Index of all public pages and sections on the WCPL municipal website.',
+  },
+  {
+    id: 'quiz',
+    label: 'Quiz!',
+    description:
+      'Classic Lada photo trivia challenge sponsored by Oak Street Auto Market.',
+  },
 ];
 
 const KONAMI_SEQUENCE = [
@@ -69,6 +135,25 @@ const KONAMI_SEQUENCE = [
 ];
 
 const GUESTBOOK_STORAGE_KEY = 'wcpl_guestbook_entries_v1';
+
+function NewsOfferBadge({
+  id,
+  className = '',
+}: {
+  id: string;
+  className?: string;
+}) {
+  if (id !== 'news-holiday-sale' || !offerGif) return null;
+  return (
+    <img
+      src={offerGif}
+      alt=""
+      aria-hidden="true"
+      style={{ height: 'calc(var(--spacing) * 10)' }}
+      className={`inline-block w-auto shrink-0 ${className}`}
+    />
+  );
+}
 
 const POLL_OPTIONS = [
   { id: 'mystery', label: 'Classic Mystery & Noir', baseVotes: 38 },
@@ -169,6 +254,11 @@ export function LibrarySite({
   >;
   const quotes = booksData.literaryQuotes;
   const news = booksData.news;
+  // Literary Quotes is the canonical source for quote attributions
+  const getBookQuoteSource = (quote: string | undefined, fallback: string) => {
+    if (!quote) return fallback;
+    return quotes.find((q) => q.quote === quote)?.source ?? fallback;
+  };
   const cs30Reached = hasConnectedToCs30(state);
   const visitorCounter = getDeterministicVisitorCounter(visitorCount, state);
   const weather = getWeatherWidgetData(state);
@@ -462,15 +552,16 @@ export function LibrarySite({
         >
           {NAV_ITEMS.map((item) => {
             const active = state.librarySection === item.id;
+            const isQuiz = item.id === 'quiz';
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => navigateSection(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`font-ui-classic px-3 py-1.5 text-[11.5px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`font-ui-classic px-2.5 py-1.5 text-[11.5px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
                   active ? 'wcpl-tab-active' : 'wcpl-tab'
-                }`}
+                } ${isQuiz ? '!text-[#cc0000]' : ''}`}
               >
                 {item.tabLabel}
               </button>
@@ -493,6 +584,7 @@ export function LibrarySite({
               <ul className="m-0 list-none border-2 border-t-0 border-[#9fb2c9] bg-white p-0">
                 {NAV_ITEMS.map((item) => {
                   const active = state.librarySection === item.id;
+                  const isQuiz = item.id === 'quiz';
                   return (
                     <li key={item.id} className="border-b border-dotted border-[#bac9dc] last:border-b-0">
                       <button
@@ -501,13 +593,17 @@ export function LibrarySite({
                         aria-current={active ? 'page' : undefined}
                         className={`flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11.5px] cursor-pointer ${
                           active
-                            ? 'bg-[#d8e5f5] font-bold text-[#000066]'
-                            : 'bg-white text-[#0033cc] hover:bg-[#f2f6fb] hover:underline'
+                            ? `bg-[#d8e5f5] font-bold ${isQuiz ? 'text-[#cc0000]' : 'text-[#000066]'}`
+                            : `bg-white hover:bg-[#f2f6fb] hover:underline ${
+                                isQuiz ? 'font-bold text-[#cc0000]' : 'text-[#0033cc]'
+                              }`
                         }`}
                       >
                         <span
                           aria-hidden="true"
-                          className={`text-[10px] ${active ? 'text-[#996600]' : 'text-[#5b7ea8]'}`}
+                          className={`text-[10px] ${
+                            isQuiz ? 'text-[#cc0000]' : active ? 'text-[#996600]' : 'text-[#5b7ea8]'
+                          }`}
                         >
                           {active ? '»' : '▪'}
                         </span>
@@ -785,7 +881,7 @@ export function LibrarySite({
                               ? 'Archive sync: Overnight note left undisturbed.'
                               : state.ending === 'D'
                               ? "Archive sync: Elliot's Dulles command sequence replayed; the note is still here."
-                              : 'Archive sync: Originals standing. Shadow copy sealed elsewhere.'}
+                              : 'Archive sync: Originals intact. Verified mirror archived elsewhere.'}
                           </p>
                         )}
                       </div>
@@ -823,6 +919,7 @@ export function LibrarySite({
                           >
                             <div className="flex items-center gap-2 text-[10.5px] font-bold text-[#52657d] tabular-nums">
                               <span>{item.date}</span>
+                              <NewsOfferBadge id={item.id} />
                               {isHoliday && <span className="wcpl-new-flag">NEW!</span>}
                             </div>
                             <h3 className="font-editorial mt-0.5 text-[13.5px] font-bold leading-snug">
@@ -840,76 +937,125 @@ export function LibrarySite({
                             <p className="mt-1 text-[11.5px] leading-relaxed text-[#222f3f]">
                               {item.body}
                             </p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedNewsId(item.id);
-                                onSelectSection('news');
-                              }}
-                              className="wcpl-link mt-1 text-[11px] font-bold cursor-pointer"
-                            >
-                              Read full bulletin »
-                            </button>
+                            <div className="mt-1 flex flex-wrap items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedNewsId(item.id);
+                                  onSelectSection('news');
+                                }}
+                                className="wcpl-link text-[11px] font-bold cursor-pointer"
+                              >
+                                Read full bulletin »
+                              </button>
+                              {item.id === 'news-car-quiz' && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateSection('quiz')}
+                                  className="text-[11px] font-bold text-[#cc0000] underline hover:text-[#990000] cursor-pointer"
+                                >
+                                  Take the Quiz! »
+                                </button>
+                              )}
+                            </div>
                           </article>
                         );
                       })}
                     </div>
                   </section>
 
-                  {/* Popular Books Showcase */}
-                  <section className="lg:col-span-5 wcpl-panel-box">
-                    <div
-                      data-snow-ledge="popular-panel"
-                      data-snow-ledge-max="6"
-                      className="wcpl-panel-header px-2.5 py-1 text-[11.5px] font-bold text-white"
-                    >
-                      Featured Popular Books
-                    </div>
-                    <div className="divide-y divide-dotted divide-[#aebfd4] p-2.5">
-                      {books.slice(0, 3).map((book) => {
-                        const cover = getBookCover(book.id);
-                        return (
-                          <div key={book.id} className="flex gap-2.5 py-2.5 first:pt-0 last:pb-0">
-                            {cover ? (
-                              <img
-                                src={cover}
-                                alt={`Cover art for ${book.title}`}
-                                referrerPolicy="no-referrer"
-                                className="h-[74px] w-[52px] shrink-0 border border-[#7c92ad] bg-white p-[1px] object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-[74px] w-[52px] shrink-0 flex-col justify-between border border-[#1d3b2f] bg-[#214536] p-1 text-[#e8dfca]">
-                                <span className="border-b border-[#c8a951]/60 pb-0.5 font-editorial text-[7.5px] font-bold uppercase">
-                                  WCPL
-                                </span>
-                                <span className="font-terminal text-[7.5px] text-[#d6c8a8]">
-                                  {book.callNumber}
-                                </span>
+                  {/* Popular Books Showcase + Christmas tree */}
+                  <div className="lg:col-span-5 flex flex-col gap-2.5">
+                    <section className="wcpl-panel-box">
+                      <div
+                        data-snow-ledge="popular-panel"
+                        data-snow-ledge-max="6"
+                        className="wcpl-panel-header px-2.5 py-1 text-[11.5px] font-bold text-white"
+                      >
+                        Featured Popular Books
+                      </div>
+                      <div className="divide-y divide-dotted divide-[#aebfd4] p-2.5">
+                        {books.slice(0, 3).map((book) => {
+                          const cover = getBookCover(book.id);
+                          return (
+                            <div key={book.id} className="flex gap-2.5 py-2.5 first:pt-0 last:pb-0">
+                              {cover ? (
+                                <img
+                                  src={cover}
+                                  alt={`Cover art for ${book.title}`}
+                                  referrerPolicy="no-referrer"
+                                  className="h-[74px] w-[52px] shrink-0 border border-[#7c92ad] bg-white p-[1px] object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-[74px] w-[52px] shrink-0 flex-col justify-between border border-[#1d3b2f] bg-[#214536] p-1 text-[#e8dfca]">
+                                  <span className="border-b border-[#c8a951]/60 pb-0.5 font-editorial text-[7.5px] font-bold uppercase">
+                                    WCPL
+                                  </span>
+                                  <span className="font-terminal text-[7.5px] text-[#d6c8a8]">
+                                    {book.callNumber}
+                                  </span>
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedBookId(book.id);
+                                    navigateSection('catalog');
+                                  }}
+                                  className="wcpl-link font-editorial text-left text-[12px] font-bold cursor-pointer"
+                                >
+                                  {book.title}
+                                </button>
+                                <div className="text-[10.5px] text-[#4b5e77]">
+                                  {book.author} ({book.year})
+                                </div>
+                                <p className="mt-0.5 text-[10.5px] italic leading-snug text-[#2e3c4e]">
+                                  &ldquo;{book.quote}&rdquo;{' '}
+                                  <span className="not-italic text-[#4b5e77]">
+                                    — {getBookQuoteSource(book.quote, book.author)}
+                                  </span>
+                                </p>
                               </div>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedBookId(book.id);
-                                  navigateSection('catalog');
-                                }}
-                                className="wcpl-link font-editorial text-left text-[12px] font-bold cursor-pointer"
-                              >
-                                {book.title}
-                              </button>
-                              <div className="text-[10.5px] text-[#4b5e77]">
-                                {book.author} ({book.year})
-                              </div>
-                              <p className="mt-0.5 text-[10.5px] italic leading-snug text-[#2e3c4e]">
-                                &ldquo;{book.quote}&rdquo;
-                              </p>
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
+                          );
+                        })}
+                      </div>
+                    </section>
+                    {xmastreeGif && (
+                      <div className="flex justify-center">
+                        <img
+                          src={xmastreeGif}
+                          alt="Christmas tree"
+                          width={128}
+                          height={176}
+                          className="h-[176px] w-[128px] [image-rendering:pixelated]"
+                        />
+                      </div>
+                    )}
+                    {(snowmanGif || christmasGif) && (
+                      <div className="flex flex-wrap items-end justify-center gap-2.5">
+                        {snowmanGif && (
+                          <img
+                            src={snowmanGif}
+                            alt="Snowman"
+                            width={100}
+                            height={99}
+                            className="h-[99px] w-[100px]"
+                          />
+                        )}
+                        {christmasGif && (
+                          <img
+                            src={christmasGif}
+                            alt="Merry Christmas"
+                            width={150}
+                            height={100}
+                            className="h-[100px] w-[150px]"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Teaser to Top 10 Literary Quotes */}
@@ -1216,7 +1362,10 @@ export function LibrarySite({
                             </p>
                             {selectedBook.quote && (
                               <blockquote className="mt-1.5 border border-dotted border-[#8da2ba] bg-white px-2.5 py-1.5 text-[11.5px] italic text-[#1e293b]">
-                                &ldquo;{selectedBook.quote}&rdquo;
+                                &ldquo;{selectedBook.quote}&rdquo;{' '}
+                                <span className="not-italic text-[#4b5e77]">
+                                  — {getBookQuoteSource(selectedBook.quote, selectedBook.author)}
+                                </span>
                               </blockquote>
                             )}
                             {(selectedBook.readerNote ||
@@ -1302,7 +1451,10 @@ export function LibrarySite({
                             </div>
                             <p className="text-[11.5px] text-[#222f3f]">{book.description}</p>
                             <p className="border-t border-dotted border-[#b8c8db] pt-1 text-[11px] italic text-[#1f3452]">
-                              Excerpt: &ldquo;{book.quote}&rdquo;
+                              Excerpt: &ldquo;{book.quote}&rdquo;{' '}
+                              <span className="not-italic text-[#4b5e77]">
+                                — {getBookQuoteSource(book.quote, book.author)}
+                              </span>
                             </p>
                           </div>
                         </article>
@@ -1316,7 +1468,7 @@ export function LibrarySite({
               <section className="space-y-3.5">
                 <div className="border-b-2 border-[#cc9900] pb-2">
                   <h2 className="font-editorial text-base font-bold text-[#000066]">
-                    Top 10 Literary Quotes — Local Media Showcase
+                    Top {quotes.length} Literary Quotes - Local Media Showcase
                   </h2>
                   <p className="text-[11px] text-[#4b5e77]">
                     WCPL Reading Room Presentation (Windows Media / Local Slideshow Fallback).
@@ -1408,7 +1560,7 @@ export function LibrarySite({
                 {/* Playlist Table */}
                 <div className="wcpl-panel-box">
                   <div className="wcpl-panel-header px-2.5 py-1 text-[11.5px] font-bold text-white">
-                    Complete Playlist (Quotes 1–10)
+                    Complete Playlist (Quotes 1-{quotes.length})
                   </div>
                   <ol className="m-0 list-none divide-y divide-dotted divide-[#bac9dc] p-0">
                     {quotes.map((item, idx) => {
@@ -1476,6 +1628,7 @@ export function LibrarySite({
                             <span>
                               {article.date} · By {article.author}
                             </span>
+                            <NewsOfferBadge id={article.id} />
                             {isHoliday && <span className="wcpl-new-flag">NEW!</span>}
                           </div>
                           <h2 className="font-editorial text-lg font-bold text-[#000066]">
@@ -1486,6 +1639,17 @@ export function LibrarySite({
                               <p key={idx}>{para}</p>
                             ))}
                           </div>
+                          {article.id === 'news-car-quiz' && (
+                            <div className="pt-1">
+                              <button
+                                type="button"
+                                onClick={() => navigateSection('quiz')}
+                                className="wcpl-button-gold px-3 py-1 text-[11.5px] font-bold text-[#cc0000] cursor-pointer"
+                              >
+                                Take the Classic Auto Quiz! »
+                              </button>
+                            </div>
+                          )}
                         </article>
 
                         <div className="wcpl-panel-box bg-[#f4f7fb] p-2.5">
@@ -1503,6 +1667,10 @@ export function LibrarySite({
                                   <span className="text-[#4b5e77] tabular-nums mr-1.5">
                                     [{other.date}]
                                   </span>
+                                  <NewsOfferBadge
+                                    id={other.id}
+                                    className="mr-1.5 align-[-4px]"
+                                  />
                                   {other.title}
                                 </button>
                               </li>
@@ -1536,6 +1704,7 @@ export function LibrarySite({
                               <span>
                                 {item.date} · {item.author}
                               </span>
+                              <NewsOfferBadge id={item.id} />
                               {isHoliday && <span className="wcpl-new-flag">NEW!</span>}
                             </div>
                             <h3 className="font-editorial mt-0.5 text-[14.5px] font-bold">
@@ -1550,13 +1719,24 @@ export function LibrarySite({
                             <p className="mt-1 text-[11.5px] leading-relaxed text-[#222f3f]">
                               {item.summary}
                             </p>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedNewsId(item.id)}
-                              className="mt-1.5 wcpl-button px-2.5 py-0.5 text-[11px] font-bold cursor-pointer"
-                            >
-                              Open Bulletin Page »
-                            </button>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedNewsId(item.id)}
+                                className="wcpl-button px-2.5 py-0.5 text-[11px] font-bold cursor-pointer"
+                              >
+                                Open Bulletin Page »
+                              </button>
+                              {item.id === 'news-car-quiz' && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateSection('quiz')}
+                                  className="wcpl-button-gold px-2.5 py-0.5 text-[11px] font-bold text-[#cc0000] cursor-pointer"
+                                >
+                                  Take the Quiz! »
+                                </button>
+                              )}
+                            </div>
                           </article>
                         );
                       })}
@@ -1773,6 +1953,84 @@ export function LibrarySite({
                   >
                     Unsent note (02:16): Stop looking for answers in public folders. Nobody writes the real story where patrons can search it.
                   </div>
+                </div>
+              </section>
+            )}
+
+            {state.librarySection === 'quiz' && <CarQuizView />}
+
+            {state.librarySection === 'site-map' && (
+              <section data-testid="site-map-section" className="space-y-3.5">
+                <div className="border-b-2 border-[#cc9900] pb-2">
+                  <h2 className="font-editorial text-base font-bold text-[#000066]">
+                    Site Map
+                  </h2>
+                  <p className="text-[11px] text-[#4b5e77]">
+                    Index of public pages and sections available on the Washington County Public Library portal.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {SITE_MAP_ENTRIES.map((entry) => {
+                    const current = state.librarySection === entry.id;
+                    return (
+                      <article
+                        key={entry.id}
+                        className={`border p-2.5 ${
+                          current
+                            ? 'border-[#cc9900] bg-[#fffdf0]'
+                            : 'border-[#aebfd4] bg-[#f8fbff]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => navigateSection(entry.id)}
+                          aria-current={current ? 'page' : undefined}
+                          className={`wcpl-link font-editorial text-[13px] font-bold cursor-pointer ${
+                            entry.id === 'quiz' ? '!text-[#cc0000]' : ''
+                          }`}
+                        >
+                          {entry.label} »
+                        </button>
+                        {current && (
+                          <span className="ml-1.5 font-terminal text-[10px] text-[#7a5b00]">
+                            (you are here)
+                          </span>
+                        )}
+                        <p className="mt-1 text-[11px] leading-snug text-[#33465f]">
+                          {entry.description}
+                        </p>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <div className="border-2 [border-style:groove] border-[#9ab0c9] bg-[#f3f7fc] p-3 text-[11px] text-[#243957]">
+                  <h3 className="font-editorial text-[13px] font-bold text-[#000066]">
+                    Main Branch Directory
+                  </h3>
+                  <dl className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+                    <div className="flex justify-between gap-2 border-b border-dotted border-[#b8c8db] pb-0.5">
+                      <dt>Circulation &amp; Borrowing</dt>
+                      <dd className="font-terminal text-[10.5px]">Front Desk, ext. 2</dd>
+                    </div>
+                    <div className="flex justify-between gap-2 border-b border-dotted border-[#b8c8db] pb-0.5">
+                      <dt>Reference &amp; Periodicals</dt>
+                      <dd className="font-terminal text-[10.5px]">2nd Floor Desk, ext. 4</dd>
+                    </div>
+                    <div className="flex justify-between gap-2 border-b border-dotted border-[#b8c8db] pb-0.5">
+                      <dt>Children &amp; Teen Services</dt>
+                      <dd className="font-terminal text-[10.5px]">Story Room, ext. 6</dd>
+                    </div>
+                    <div className="flex justify-between gap-2 border-b border-dotted border-[#b8c8db] pb-0.5">
+                      <dt>Computer Lab Support</dt>
+                      <dd className="font-terminal text-[10.5px]">2nd Floor Lab, ext. 7</dd>
+                    </div>
+                  </dl>
+                  <p className="mt-2 border-t border-dotted border-[#a9bdd4] pt-1.5 text-[10.5px] text-[#4b5e77]">
+                    Main Branch: 412 Oak Street · Tel: (555) 234-8910 · Portal Template v2.4 ·
+                    Maintained by the WCPL Web Committee.
+                  </p>
                 </div>
               </section>
             )}

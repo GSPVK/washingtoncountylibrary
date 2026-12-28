@@ -132,7 +132,16 @@ export interface PromptParts {
 
 export interface TerminalLine {
   id: string;
-  kind: 'output' | 'command' | 'system' | 'error' | 'ascii' | 'highlight';
+  kind:
+    | 'output'
+    | 'command'
+    | 'system'
+    | 'error'
+    | 'ascii'
+    | 'highlight'
+    | 'christmas'
+    | 'newyear'
+    | 'sixseven';
   text: string;
   prompt?: PromptParts;
   commandText?: string;
@@ -163,6 +172,8 @@ export type LibrarySection =
   | 'news'
   | 'guestbook'
   | 'contact'
+  | 'site-map'
+  | 'quiz'
   | 'it-dept'
   | 'not-found';
 
@@ -197,6 +208,9 @@ export interface GameState {
   easterEggs: LibraryEasterEggState;
   transitionPhase: TransitionPhase;
   matrixActive: boolean;
+  snowActive: boolean;
+  garlandActive: boolean;
+  robotArtInvocationCount: number;
   ending: EndingId;
   /** True after the player dismissed the ending dialog with "Return to Terminal" (kept across reloads). */
   endingModalDismissed: boolean;
@@ -223,4 +237,3 @@ export type LiveStreamSpec =
   | { kind: 'tail-f'; absPath: string }
   | { kind: 'vmstat'; intervalMs: number; count: number | null }
   | { kind: 'iostat'; intervalMs: number; count: number | null };
-

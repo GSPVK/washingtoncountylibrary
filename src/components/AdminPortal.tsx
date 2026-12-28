@@ -80,7 +80,11 @@ export function AdminPortal({
     achievement,
     unlockedAt: achievementArchive[achievement.id] ?? null,
   }));
-  const archivedCount = archiveEntries.filter((entry) => Boolean(entry.unlockedAt)).length;
+  const storyEntries = archiveEntries.filter((entry) => entry.endingKey !== null);
+  const bonusEntries = archiveEntries.filter((entry) => entry.endingKey === null);
+  const storyUnlockedCount = storyEntries.filter((entry) => Boolean(entry.unlockedAt)).length;
+  const bonusUnlockedCount = bonusEntries.filter((entry) => Boolean(entry.unlockedAt)).length;
+  const archivedCount = storyUnlockedCount + bonusUnlockedCount;
   const visibleTabs =
     archivedCount > 0
       ? [
@@ -585,64 +589,94 @@ export function AdminPortal({
               )}
 
               {activeTab === 'achievements' && (
-                <section className="space-y-4 text-xs">
-                  <h2 className="font-editorial border-b border-[#b9c7d9] pb-1.5 text-lg font-bold text-[#0e2a57]">
-                    Achievements Archive
-                  </h2>
-                  <p className="leading-relaxed text-[#2d3b4e]">
-                    Achievements recorded in this browser:{' '}
-                    <strong className="tabular-nums">
-                      {archivedCount} / {archiveEntries.length}
-                    </strong>
-                    . This archive is kept even after Reset Progress.
-                  </p>
-                  <div className="space-y-3">
-                    {archiveEntries.map(({ endingKey, achievement, unlockedAt }) =>
-                      unlockedAt ? (
-                        <article
-                          key={achievement.id}
-                          className="border border-[#8da1ba] bg-[#f4f7fb] p-3.5"
-                        >
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <h3
-                              className="font-mrrobot text-xl leading-none"
-                              style={{ color: ACHIEVEMENT_TITLE_COLOR }}
-                            >
-                              {achievement.title}
-                            </h3>
-                            <span className="font-terminal text-[11px] text-[#4b5e77]">
-                              {endingKey ? `Ending ${endingKey}` : 'Secret'}
-                            </span>
-                          </div>
-                          <p className="mt-2 font-semibold text-[#166534]">
-                            Unlocked · {achievement.subtitle}
-                          </p>
-                          <p className="mt-1 leading-relaxed text-[#2d3b4e]">
-                            {achievement.lines.join(' ')}
-                          </p>
-                          <p className="mt-2 font-terminal text-[10.5px] text-[#4b5e77] tabular-nums">
-                            Archived: {new Date(unlockedAt).toLocaleString()}
-                          </p>
-                        </article>
-                      ) : (
-                        <article
-                          key={achievement.id}
-                          className="border border-dashed border-[#b9c7d9] bg-white p-3.5"
-                        >
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <h3 className="font-terminal text-sm font-bold text-[#4b5e77]">
-                              ??? — {endingKey ? `Ending ${endingKey}` : 'Secret'}
-                            </h3>
-                            <span className="font-terminal text-[11px] text-[#4b5e77]">Locked</span>
-                          </div>
-                          <p className="mt-1 text-[#52657d]">
-                            Not yet discovered. This archive keeps the slot until its achievement
-                            is unlocked.
-                          </p>
-                        </article>
-                      )
-                    )}
+                <section className="space-y-6 text-xs">
+                  <div>
+                    <h2 className="font-editorial border-b border-[#b9c7d9] pb-1.5 text-lg font-bold text-[#0e2a57]">
+                      Achievements Archive
+                    </h2>
+                    <p className="mt-2 leading-relaxed text-[#2d3b4e]">
+                      Achievements recorded in this browser:{' '}
+                      <strong className="tabular-nums">
+                        {archivedCount} / {archiveEntries.length}
+                      </strong>
+                      . This archive is kept even after Reset Progress.
+                    </p>
                   </div>
+
+                  {[
+                    {
+                      id: 'story',
+                      heading: 'Story Endings',
+                      entries: storyEntries,
+                      unlocked: storyUnlockedCount,
+                    },
+                    {
+                      id: 'bonus',
+                      heading: 'Bonus & Secret',
+                      entries: bonusEntries,
+                      unlocked: bonusUnlockedCount,
+                    },
+                  ].map((group) => (
+                    <div key={group.id} data-testid={`achievements-section-${group.id}`} className="space-y-3">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-dotted border-[#a9bad0] pb-1">
+                        <h3 className="font-editorial text-sm font-bold text-[#0e2a57]">
+                          {group.heading}
+                        </h3>
+                        <span className="font-terminal text-[11px] text-[#4b5e77] tabular-nums">
+                          {group.unlocked} / {group.entries.length}
+                        </span>
+                      </div>
+                      <div className="space-y-3">
+                        {group.entries.map(({ endingKey, achievement, unlockedAt }) =>
+                          unlockedAt ? (
+                            <article
+                              key={achievement.id}
+                              className="border border-[#8da1ba] bg-[#f4f7fb] p-3.5"
+                            >
+                              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                <h4
+                                  className="font-mrrobot text-xl leading-none"
+                                  style={{ color: ACHIEVEMENT_TITLE_COLOR }}
+                                >
+                                  {achievement.title}
+                                </h4>
+                                <span className="font-terminal text-[11px] text-[#4b5e77]">
+                                  {endingKey ? `Ending ${endingKey}` : 'Bonus'}
+                                </span>
+                              </div>
+                              <p className="mt-2 font-semibold text-[#166534]">
+                                Unlocked · {achievement.subtitle}
+                              </p>
+                              <p className="mt-1 leading-relaxed text-[#2d3b4e]">
+                                {achievement.lines.join(' ')}
+                              </p>
+                              <p className="mt-2 font-terminal text-[10.5px] text-[#4b5e77] tabular-nums">
+                                Archived: {new Date(unlockedAt).toLocaleString()}
+                              </p>
+                            </article>
+                          ) : (
+                            <article
+                              key={achievement.id}
+                              className="border border-dashed border-[#b9c7d9] bg-white p-3.5"
+                            >
+                              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                <h4 className="font-terminal text-sm font-bold text-[#4b5e77]">
+                                  ???
+                                </h4>
+                                <span className="font-terminal text-[11px] text-[#4b5e77]">
+                                  Locked
+                                </span>
+                              </div>
+                              <p className="mt-1 text-[#52657d]">
+                                Not yet discovered. This archive keeps the slot until its achievement
+                                is unlocked.
+                              </p>
+                            </article>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </section>
               )}
             </main>

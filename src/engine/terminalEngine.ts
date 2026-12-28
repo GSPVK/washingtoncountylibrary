@@ -1,4 +1,8 @@
 import storyData from '../data/story.json';
+import { CHRISTMAS_ASCII_ART } from './christmasArt';
+import { NEW_YEAR_ASCII_FRAMES } from './newYearArt';
+import { ROBOT_ASCII_ART_FIRST, ROBOT_ASCII_ART_SECOND } from './robotArt';
+import { SIX_SEVEN_ASCII_FRAMES } from './sixSevenArt';
 import {
   formatIostatHeader,
   formatVmstatHeader,
@@ -10,6 +14,7 @@ import {
   sampleVmstatRow,
 } from './debianDiagnostics';
 import { ElliotThought, getElliotThoughtForStage } from './elliotThoughts';
+import { runIptablesCommand, runIptablesSaveCommand } from './firewallCommands';
 import {
   formatIpAddr,
   formatIpRoute,
@@ -28,6 +33,7 @@ import {
   applyEnding,
   evaluatePostFilesystemChange,
   inspectFsocietyStatus,
+  unlockAchievement,
 } from './story';
 import {
   buildStructuredHelpLines,
@@ -72,6 +78,39 @@ import {
   touchFile,
   writeFileContent,
 } from './vfs';
+
+// Bonus / Easter-egg commands are case-insensitive; preview cheats stay case-sensitive.
+const BONUS_COMMAND_NAMES = new Set([
+  'matrix',
+  'fsociety',
+  'hello',
+  'love',
+  'iddqd',
+  'redwheelbarrow',
+  'whiterose',
+  'snow',
+  'lights',
+  'garland',
+  'princest',
+  'принцест',
+  'christmas',
+  'christmasu',
+  'рождество',
+  'bakamitai',
+  'mrrobot',
+  'robot',
+  'elliot',
+  'autism',
+  'аутизм',
+  'щперма',
+  'awootism',
+  '67',
+  'sixseven',
+  'zelda',
+  'зельда',
+  'triforce',
+  'трифорс',
+]);
 
 export function formatUnixDate(date: Date = new Date()): string {
   const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -224,6 +263,10 @@ export interface CommandResult {
   cheatPreviewAchievement?: boolean;
   /** Cheat preview: show a random ending dialog without recording it in game state */
   cheatPreviewEnding?: boolean;
+  /** Play a random sound from assets/soundpad in the UI */
+  playSoundpad?: boolean;
+  /** Play a specific sound file from assets/soundpad in the UI */
+  playSoundpadFile?: string;
 }
 
 export interface FeelingsInstallLine {
@@ -276,6 +319,10 @@ function executeParsedCommand(
   if (!parsed) {
     return { nextState: state };
   }
+  const lowerCommandName = parsed.command.toLowerCase();
+  if (BONUS_COMMAND_NAMES.has(lowerCommandName)) {
+    parsed.command = lowerCommandName;
+  }
 
   let nextState: GameState = { ...state };
   const server = getServerConfig(nextState.activeServer);
@@ -288,6 +335,47 @@ function executeParsedCommand(
   const pushOut = (text: string, kind: TerminalLine['kind'] = 'output') => {
     outputLines.push(mkLine(kind, text));
   };
+
+  // Case-insensitive Russian phrase Easter eggs (punctuation and extra spaces are ignored).
+  const normalizedPhrase = parsed.raw
+    .trim()
+    .toLowerCase()
+    .replace(/[?,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (
+    normalizedPhrase === '2027' ||
+    normalizedPhrase === 'newyear' ||
+    normalizedPhrase === 'new year'
+  ) {
+    pushOut(NEW_YEAR_ASCII_FRAMES[0], 'newyear');
+    return {
+      nextState: {
+        ...nextState,
+        terminalLines: [...nextState.terminalLines, ...outputLines],
+      },
+    };
+  }
+  if (normalizedPhrase === 'записки нет') {
+    pushOut('пиписки нет', 'highlight');
+    nextState = unlockAchievement(nextState, 'ach-no-achievement');
+    return {
+      nextState: {
+        ...nextState,
+        terminalLines: [...nextState.terminalLines, ...outputLines],
+      },
+    };
+  }
+  if (normalizedPhrase === 'ну что спать') {
+    pushOut('zzzzzz', 'highlight');
+    nextState = unlockAchievement(nextState, 'ach-oyasumi-pahom');
+    return {
+      nextState: {
+        ...nextState,
+        terminalLines: [...nextState.terminalLines, ...outputLines],
+      },
+    };
+  }
 
   // Handle sudo privilege escalation
   let effectiveUser = nextState.activeUser;
@@ -509,6 +597,22 @@ function executeParsedCommand(
       break;
     }
 
+    case 'iptables': {
+      runIptablesCommand(nextState, parsed.args).lines.forEach((l) =>
+        pushOut(l.text, l.kind)
+      );
+      nextState = unlockAchievement(nextState, 'ach-network-enjoyer');
+      break;
+    }
+
+    case 'iptables-save': {
+      runIptablesSaveCommand(nextState, parsed.args).lines.forEach((l) =>
+        pushOut(l.text, l.kind)
+      );
+      nextState = unlockAchievement(nextState, 'ach-network-enjoyer');
+      break;
+    }
+
     case 'lsof': {
       runLsofCommand(nextState, parsed.args, effectiveUser).forEach((l) => pushOut(l));
       break;
@@ -580,6 +684,7 @@ function executeParsedCommand(
     }
 
     case 'top': {
+      nextState = unlockAchievement(nextState, 'ach-task-manager');
       const isBatch = parsed.args.some(
         (a) => a === '-b' || a.startsWith('-b') || a === '-n' || a.startsWith('-n')
       );
@@ -597,6 +702,7 @@ function executeParsedCommand(
     }
 
     case 'iftop': {
+      nextState = unlockAchievement(nextState, 'ach-task-manager');
       return {
         nextState: {
           ...nextState,
@@ -607,6 +713,7 @@ function executeParsedCommand(
     }
 
     case 'nload': {
+      nextState = unlockAchievement(nextState, 'ach-task-manager');
       return {
         nextState: {
           ...nextState,
@@ -690,6 +797,7 @@ function executeParsedCommand(
     }
 
     case 'htop': {
+      nextState = unlockAchievement(nextState, 'ach-task-manager');
       return {
         nextState: {
           ...nextState,
@@ -1221,6 +1329,7 @@ function executeParsedCommand(
           '[AUDIT] Request logged. E-CORP already owns everything worth deleting. Nice try.',
           'highlight'
         );
+        nextState = unlockAchievement(nextState, 'ach-nice-try');
         break;
       }
       let currentRoot = root;
@@ -1324,6 +1433,9 @@ function executeParsedCommand(
             [nextState.activeServer]: targetAccount.homeDir,
           },
         };
+        if (targetUser === 'gspvk') {
+          nextState = unlockAchievement(nextState, 'ach-root-gspvk');
+        }
         break;
       }
       return {
@@ -1379,7 +1491,7 @@ function executeParsedCommand(
           if (status.originalsIntact && status.hasBackupCopy) {
             nextState = applyEnding(nextState, 'C');
             pushOut('Connection to 10.30.14.30 closed.', 'system');
-            pushOut('[AUDIT] Originals preserved. Encrypted mirror secured. Ending C unlocked.', 'highlight');
+            pushOut('[AUDIT] Originals preserved. Verified mirror archived. Ending C unlocked.', 'highlight');
             if (nextState.canonical.stealthMonitorSilenced) {
               pushOut(
                 '[STEALTH] fsociety-monitor.service was stopped before exit — zero watchdog alerts forwarded.',
@@ -1411,7 +1523,7 @@ function executeParsedCommand(
             }
             nextState = applyEnding(nextState, 'B');
             pushOut('Connection to 10.30.14.30 closed.', 'system');
-            pushOut('[FSOCIETY] Leave me here. Ending B unlocked: Hello, Friend.', 'highlight');
+            pushOut('[FSOCIETY] Leave me here. Ending B unlocked: Leave Me Here.', 'highlight');
             if (nextState.canonical.stealthMonitorSilenced) {
               pushOut(
                 '[STEALTH] fsociety-monitor.service was stopped before exit — zero watchdog alerts forwarded.',
@@ -1485,6 +1597,110 @@ function executeParsedCommand(
       break;
     }
 
+    case 'snow': {
+      const enabled = !nextState.snowActive;
+      nextState = { ...nextState, snowActive: enabled };
+      nextState = recordClue(nextState, 'hidden-snow');
+      if (nextState.discoveredClues.includes('hidden-lights')) {
+        nextState = unlockAchievement(nextState, 'ach-holiday-spirit');
+      }
+      pushOut(
+        enabled
+          ? '[VISUAL] Terminal snowfall activated.'
+          : '[VISUAL] Terminal snowfall deactivated.',
+        'highlight'
+      );
+      break;
+    }
+
+    case 'lights':
+    case 'garland': {
+      const enabled = !nextState.garlandActive;
+      nextState = { ...nextState, garlandActive: enabled };
+      nextState = recordClue(nextState, 'hidden-lights');
+      if (nextState.discoveredClues.includes('hidden-snow')) {
+        nextState = unlockAchievement(nextState, 'ach-holiday-spirit');
+      }
+      pushOut(
+        enabled
+          ? '[VISUAL] Terminal garland lights activated.'
+          : '[VISUAL] Terminal garland lights deactivated.',
+        'highlight'
+      );
+      break;
+    }
+
+    case 'princest':
+    case 'принцест':
+    case 'Princest':
+    case 'Принцест': {
+      pushOut('https://youtu.be/trK8ZP_4lo4?si=jU_Zp9EltkSqp5OG', 'highlight');
+      nextState = unlockAchievement(nextState, 'ach-ytp-enjoyer');
+      break;
+    }
+
+    case 'christmas':
+    case 'christmasu':
+    case 'рождество': {
+      pushOut(CHRISTMAS_ASCII_ART, 'christmas');
+      break;
+    }
+
+    case 'bakamitai': {
+      pushOut('you really hafta play yakuza 0!', 'highlight');
+      nextState = unlockAchievement(nextState, 'ach-real-yakuza');
+      break;
+    }
+
+    case 'mrrobot':
+    case 'robot':
+    case 'elliot': {
+      const invocation = (nextState.robotArtInvocationCount ?? 0) + 1;
+      nextState = { ...nextState, robotArtInvocationCount: invocation };
+      nextState = unlockAchievement(nextState, 'ach-hello-friend');
+      const useAlternate =
+        parsed.command !== 'elliot' && invocation > 1 && Math.random() < 0.5;
+      pushOut(useAlternate ? ROBOT_ASCII_ART_SECOND : ROBOT_ASCII_ART_FIRST);
+      break;
+    }
+
+    case 'autism':
+    case 'аутизм':
+    case 'щперма':
+    case 'awootism': {
+      nextState = unlockAchievement(nextState, 'ach-awootism');
+      return {
+        nextState: {
+          ...nextState,
+          terminalLines: [...nextState.terminalLines, ...outputLines],
+        },
+        playSoundpad: true,
+      };
+    }
+
+    case '67':
+    case 'sixseven': {
+      nextState = unlockAchievement(nextState, 'ach-67');
+      pushOut(SIX_SEVEN_ASCII_FRAMES[0], 'sixseven');
+      return {
+        nextState: {
+          ...nextState,
+          terminalLines: [...nextState.terminalLines, ...outputLines],
+        },
+        playSoundpadFile: '67-on-a-merry-rizzmass.mp3',
+      };
+    }
+
+    case 'zelda':
+    case 'зельда':
+    case 'triforce':
+    case 'трифорс': {
+      pushOut('\x1b[93m ▲\x1b[0m');
+      pushOut('\x1b[93m▲ ▲\x1b[0m');
+      nextState = unlockAchievement(nextState, 'ach-okarina');
+      break;
+    }
+
     case 'fsociety': {
       storyData.hiddenCommands.fsocietyAscii.forEach((line) => pushOut(line, 'ascii'));
       nextState = recordClue(nextState, 'hidden-fsociety');
@@ -1550,6 +1766,9 @@ function executeParsedCommand(
         lines.forEach((line) => pushOut(line, 'system'));
         pushOut('— W. C. Williams, framed near the periodicals desk', 'highlight');
         nextState = recordClue(nextState, 'hidden-redwheelbarrow');
+        if (nextState.discoveredClues.includes('hidden-whiterose')) {
+          nextState = unlockAchievement(nextState, 'ach-time-circle');
+        }
       } else {
         pushOut('-bash: redwheelbarrow: command not found', 'error');
       }
@@ -1566,6 +1785,9 @@ function executeParsedCommand(
         );
         pushOut('[whiterose] Tick. Tock. The next New Year is already scheduled.');
         nextState = recordClue(nextState, 'hidden-whiterose');
+        if (nextState.discoveredClues.includes('hidden-redwheelbarrow')) {
+          nextState = unlockAchievement(nextState, 'ach-time-circle');
+        }
       } else {
         pushOut(`-bash: ${parsed.command}: command not found`, 'error');
       }
@@ -1667,6 +1889,7 @@ function executeParsedCommand(
 
     case 'iddqd':
     case 'IDDQD': {
+      nextState = unlockAchievement(nextState, 'ach-second-opinion');
       const thought = getElliotThoughtForStage(nextState);
       return {
         nextState: {
