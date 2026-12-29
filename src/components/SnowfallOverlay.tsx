@@ -44,6 +44,7 @@ const SNOW_CYCLE_PAUSE_SECONDS = 5;
 const SHOVELER_SPEED = 56;
 const SHOVELER_MAX_WIDTH = 112;
 const SHOVELER_MIN_MARGIN = 24;
+const CENTER_REVEAL_TEXT = 'Happy New Year :3';
 
 interface BgFlake {
   x: number;
@@ -239,13 +240,50 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
     const seedBank = () => {
       bankBins = Math.max(2, Math.ceil(width / BANK_STEP) + 1);
+
+      // Raise a soft snow mound over the centered New Year message area so
+      // the inscription is completely buried when snow is full.
+      const shell = document.querySelector<HTMLElement>('.wcpl-portal-shell');
+      const shellRect = shell?.getBoundingClientRect();
+      const moundLeft = shellRect ? Math.max(0, shellRect.left) : 0;
+      const moundRight = shellRect ? Math.min(width, shellRect.right) : width;
+      const moundCenter = (moundLeft + moundRight) / 2;
+      const moundCenterWidth = moundRight - moundLeft;
+      const moundFontSize = moundCenterWidth < 360 ? 14 : 18;
+      let moundTextWidth = CENTER_REVEAL_TEXT.length * moundFontSize * 0.62;
+      try {
+        bgCtx.save();
+        bgCtx.font = `${moundFontSize}px "MrRobot", "Courier New", monospace`;
+        moundTextWidth = bgCtx.measureText(CENTER_REVEAL_TEXT).width;
+        bgCtx.restore();
+      } catch {
+        // Fallback estimate is already assigned above
+      }
+      const moundCoreHalf = Math.min(
+        Math.max(0, moundCenterWidth * 0.46),
+        moundTextWidth / 2 + 20
+      );
+      const moundFeather = 26;
+      const moundMinHeight = moundFontSize >= 18 ? 38 : 34;
+
       bankHeights = Array.from({ length: bankBins }, (_, i) => {
         const wave =
           0.55 +
           0.24 * Math.sin(i * 0.21) +
           0.15 * Math.sin(i * 0.47 + 1.3) +
           0.06 * Math.cos(i * 0.93);
-        return Math.max(5, 25 * wave);
+        const baseH = Math.max(5, 25 * wave);
+        if (moundCenterWidth < 120) return baseH;
+        const binX = i * BANK_STEP;
+        const dist = Math.abs(binX - moundCenter);
+        if (dist >= moundCoreHalf + moundFeather) return baseH;
+        const t =
+          dist <= moundCoreHalf
+            ? 1
+            : 1 - (dist - moundCoreHalf) / moundFeather;
+        const smooth = t * t * (3 - 2 * t);
+        const targetMound = Math.max(moundMinHeight, baseH + 16);
+        return baseH + (targetMound - baseH) * smooth;
       });
       bankAdds = new Array<number>(bankBins).fill(0);
       bankRemoved = new Array<number>(bankBins).fill(0);
@@ -309,9 +347,10 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
       buildPath(0);
       const grad = ctx.createLinearGradient(0, yBase - maxH - 3, 0, yBase);
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-      grad.addColorStop(0.65, 'rgba(241, 247, 253, 0.95)');
-      grad.addColorStop(1, 'rgba(202, 220, 240, 0.92)');
+      // Fully opaque snow so buried canvas secrets cannot ghost through the drift
+      grad.addColorStop(0, 'rgb(255, 255, 255)');
+      grad.addColorStop(0.65, 'rgb(241, 247, 253)');
+      grad.addColorStop(1, 'rgb(202, 220, 240)');
       ctx.fillStyle = grad;
       ctx.fill();
 
@@ -493,32 +532,18 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       const centerWidth = portalRightLimit - portalLeftLimit;
       if (centerWidth < 120) return;
 
-      ctx.save();
-      ctx.beginPath();
-      let hasVisibleStrip = false;
-      for (let i = 0; i < bankBins; i++) {
-        const binX = i * BANK_STEP;
-        if (binX <= portalLeftLimit - 1 || binX >= portalRightLimit + 1) continue;
-        if (getBankHeight(i) <= 4.5) {
-          ctx.rect(binX - BANK_STEP * 0.55, height - 36, BANK_STEP * 1.15, 36);
-          hasVisibleStrip = true;
-        }
-      }
-      if (!hasVisibleStrip) {
-        ctx.restore();
-        return;
-      }
-      ctx.clip();
-
+      // Draw the full message underneath the snowbank; the bank painted afterwards
+      // naturally hides the letters wherever snow is still present.
       const centerX = (portalLeftLimit + portalRightLimit) / 2;
       const fontSize = centerWidth < 360 ? 14 : 18;
+      ctx.save();
       ctx.font = `${fontSize}px "MrRobot", "Courier New", monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
       ctx.shadowBlur = 4;
       ctx.fillStyle = '#ffffff';
-      ctx.fillText('Happy New Year :3', centerX, height - 13);
+      ctx.fillText(CENTER_REVEAL_TEXT, centerX, height - 13);
       ctx.restore();
     };
 
