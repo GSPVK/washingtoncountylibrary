@@ -32,6 +32,13 @@ import { GameState, LibraryEasterEggState, LibrarySection } from '../engine/type
 import { CarQuizView } from './CarQuizView';
 import { HolidayGarland } from './HolidayGarland';
 import { LibraryLogo } from './LibraryLogo';
+import { PortalTinsel } from './PortalTinsel';
+import {
+  emitTinselRestore,
+  TINSEL_STATE_EVENT,
+  type TinselStateDetail,
+} from '../engine/tinselEvents';
+import { hasPersistedTinselDamage } from '../engine/tinselPhysics';
 
 interface LibrarySiteProps {
   state: GameState;
@@ -346,6 +353,20 @@ export function LibrarySite({
   const [activeQuoteIdx, setActiveQuoteIdx] = useState(0);
   const [isPlayingVideo, setIsPlayingVideo] = useState(false);
   const [quoteElapsedSec, setQuoteElapsedSec] = useState(0);
+  const [tinselDamaged, setTinselDamaged] = useState<boolean>(() =>
+    hasPersistedTinselDamage()
+  );
+
+  useEffect(() => {
+    const onTinselState = (event: Event) => {
+      const detail = (event as CustomEvent<TinselStateDetail>).detail;
+      if (detail && typeof detail.damaged === 'boolean') {
+        setTinselDamaged(detail.damaged);
+      }
+    };
+    window.addEventListener(TINSEL_STATE_EVENT, onTinselState);
+    return () => window.removeEventListener(TINSEL_STATE_EVENT, onTinselState);
+  }, []);
   const [visitorCount] = useState<number>(() => getInitialVisitorCount());
   const [customGuestbook, setCustomGuestbook] = useState<GuestbookEntry[]>(() =>
     loadCustomGuestbookEntries()
@@ -604,12 +625,13 @@ export function LibrarySite({
     POLL_OPTIONS.reduce((sum, opt) => sum + opt.baseVotes, 0) + (pollChoice ? 1 : 0);
 
   return (
-    <div className="relative z-[1] min-h-screen px-2 py-5 sm:px-4 sm:py-7">
+    <div className="relative z-[1] min-h-screen overflow-x-clip px-2 py-5 sm:px-4 sm:py-7">
       <div
         data-snow-ledge="portal-top"
         data-snow-ledge-max="11"
-        className="wcpl-portal-shell mx-auto max-w-[920px]"
+        className="wcpl-portal-shell relative mx-auto max-w-[920px]"
       >
+        <PortalTinsel />
         {/* Classic Late-2000s Top Utility Strip (No date; Admin link ONLY here) */}
         <div
           ref={devCommentAnchorRef}
@@ -2310,7 +2332,17 @@ export function LibrarySite({
               </div>
             </div>
 
-            <div className="flex items-center gap-3 self-start sm:self-end">
+            <div className="flex flex-wrap sm:flex-nowrap shrink-0 items-center gap-x-2.5 gap-y-1 self-start sm:self-end">
+              {tinselDamaged && (
+                <button
+                  type="button"
+                  data-testid="restore-tinsel-btn"
+                  onClick={() => emitTinselRestore()}
+                  className="wcpl-link cursor-pointer whitespace-nowrap"
+                >
+                  Restore Tinsel
+                </button>
+              )}
               {onToggleSnow && (
                 <button
                   type="button"

@@ -20,8 +20,208 @@ export const SHOVELER_THANKS_FIRST =
 export const SHOVELER_THANKS_SECOND =
   "Oh, you didn't forget about me either! Thanks!";
 
+export const SHOVELER_TINSEL_CLEAN_LINES: readonly string[] = [
+  'Seriously? Who keeps ripping the tinsel down?',
+  'First the snow, now the decorations. Great.',
+  'That tinsel comes out of the library budget, you know.',
+  'Do I look like the holiday janitor to you?',
+];
+
+export const SHOVELER_TINSEL_STRIP_LINES: readonly string[] = [
+  'Oh great, the whole strip. I am NOT re-taping that.',
+  'That took me forty minutes with masking tape!',
+  'Hope you are proud of yourself. The library looks bald now.',
+];
+
+export const SHOVELER_TINSEL_REMOVED_LINES: readonly string[] = [
+  "Yeah, tear it all down. I'm not feeling the holidays either.",
+  'Sure, wreck the whole place. Holidays are overrated anyway.',
+  'Great job. Not a shred of cheer left out here.',
+];
+
+export const SHOVELER_TINSEL_SNATCH_LINES: readonly string[] = [
+  'What..',
+  'Oh, come on.',
+  'Seriously? I was right there.',
+  'Hey! Put that back down.',
+];
+
+export const SHOVELER_TINSEL_RELIEVED_LINES: readonly string[] = [
+  'Ha!',
+  'Ha! Not my problem anymore.',
+  'Better you than me, pal.',
+];
+
+export const SHOVELER_TINSEL_DUMPED_ON_ME_LINES: readonly string[] = [
+  "Great, stuck with the other guy's mess again.",
+  'Why am I always doing his job?',
+  'Of course it gets dumped on my side.',
+  "Again with someone else's tinsel...",
+];
+
+export const SHOVELER_TINSEL_BUSY_SNOW_LINES: readonly string[] = [
+  'Hang on, let me finish the snow first.',
+  'One thing at a time — snow first, tinsel later.',
+  'Yeah, yeah, I see it. Gotta clear this snow first.',
+  "Wait your turn, tinsel. I'm mid-shovel here.",
+];
+
+export const SHOVELER_TINSEL_BETRAYED_LINES: readonly string[] = [
+  'I thought we were friends...',
+  'Wait... you brought it BACK to me?!',
+  'Seriously? I thought I was off the hook.',
+  "Oh, so we're playing this game now.",
+];
+
+export const SHOVELER_TINSEL_JUSTICE_LINES: readonly string[] = [
+  'Justice!',
+  'Karma is real, pal.',
+  'Right back where it belongs.',
+  'Haha! Feels fair to me.',
+];
+
+export const SHOVELER_RAGE_QUIT_TOSS_LIMIT = 10;
+export const SHOVELER_RAGE_QUIT_WINDOW_MS = 60_000;
+export const SHOVELER_RAGE_QUIT_COOLDOWN_SECONDS = 15;
+
 export function getShovelerThankYouLine(helpedBefore: number): string {
   return helpedBefore >= 1 ? SHOVELER_THANKS_SECOND : SHOVELER_THANKS_FIRST;
+}
+
+export function getShovelerTinselCleanLine(
+  cleanedCount: number,
+  kind: 'piece' | 'strip' | 'removed' = 'piece'
+): string {
+  const pool =
+    kind === 'removed'
+      ? SHOVELER_TINSEL_REMOVED_LINES
+      : kind === 'strip'
+        ? SHOVELER_TINSEL_STRIP_LINES
+        : SHOVELER_TINSEL_CLEAN_LINES;
+  const len = pool.length;
+  const idx = ((Math.floor(cleanedCount) % len) + len) % len;
+  return pool[idx];
+}
+
+export function getShovelerTinselSnatchLine(count: number): string {
+  const len = SHOVELER_TINSEL_SNATCH_LINES.length;
+  const idx = ((Math.floor(count) % len) + len) % len;
+  return SHOVELER_TINSEL_SNATCH_LINES[idx];
+}
+
+export function getShovelerTinselRelievedLine(count: number): string {
+  const len = SHOVELER_TINSEL_RELIEVED_LINES.length;
+  const idx = ((Math.floor(count) % len) + len) % len;
+  return SHOVELER_TINSEL_RELIEVED_LINES[idx];
+}
+
+export function getShovelerTinselDumpedOnMeLine(count: number): string {
+  const len = SHOVELER_TINSEL_DUMPED_ON_ME_LINES.length;
+  const idx = ((Math.floor(count) % len) + len) % len;
+  return SHOVELER_TINSEL_DUMPED_ON_ME_LINES[idx];
+}
+
+export function getShovelerTinselBusySnowLine(count: number): string {
+  const len = SHOVELER_TINSEL_BUSY_SNOW_LINES.length;
+  const idx = ((Math.floor(count) % len) + len) % len;
+  return SHOVELER_TINSEL_BUSY_SNOW_LINES[idx];
+}
+
+export function getShovelerTinselBetrayedLine(count: number): string {
+  const len = SHOVELER_TINSEL_BETRAYED_LINES.length;
+  const idx = ((Math.floor(count) % len) + len) % len;
+  return SHOVELER_TINSEL_BETRAYED_LINES[idx];
+}
+
+export function getShovelerTinselJusticeLine(count: number): string {
+  const len = SHOVELER_TINSEL_JUSTICE_LINES.length;
+  const idx = ((Math.floor(count) % len) + len) % len;
+  return SHOVELER_TINSEL_JUSTICE_LINES[idx];
+}
+
+export function recordTinselToss(
+  timestamps: readonly number[],
+  nowMs: number,
+  windowMs = SHOVELER_RAGE_QUIT_WINDOW_MS,
+  limit = SHOVELER_RAGE_QUIT_TOSS_LIMIT
+): { timestamps: number[]; triggered: boolean } {
+  const cutoff = nowMs - windowMs;
+  const recent = timestamps.filter((t) => t > cutoff);
+  recent.push(nowMs);
+  if (recent.length >= limit) {
+    return { timestamps: [], triggered: true };
+  }
+  return { timestamps: recent, triggered: false };
+}
+
+export function getTinselZone(x: number, viewportWidth: number): ShovelerSide {
+  return x < viewportWidth / 2 ? 'left' : 'right';
+}
+
+export function clampTinselTargetX(
+  side: ShovelerSide,
+  x: number,
+  viewportWidth: number
+): number {
+  const minEdge = 24;
+  const maxEdge = Math.max(minEdge, viewportWidth - 24);
+  const half = viewportWidth / 2;
+  if (side === 'left') {
+    const leftMax = Math.max(minEdge, half - 4);
+    return Math.max(minEdge, Math.min(leftMax, x));
+  }
+  const rightMin = Math.min(maxEdge, half + 4);
+  return Math.max(rightMin, Math.min(maxEdge, x));
+}
+
+export function shouldPauseShovelerTimer(input: {
+  leftHasTinselJob: boolean;
+  rightHasTinselJob: boolean;
+  leftReturningFromTinsel: boolean;
+  rightReturningFromTinsel: boolean;
+  pendingJobsCount: number;
+  rageQuitCooldownActive?: boolean;
+}): boolean {
+  return (
+    Boolean(input.rageQuitCooldownActive) ||
+    input.leftHasTinselJob ||
+    input.rightHasTinselJob ||
+    input.leftReturningFromTinsel ||
+    input.rightReturningFromTinsel ||
+    input.pendingJobsCount > 0
+  );
+}
+
+export function pickNextZoneTinselJobIndex(
+  pending: ReadonlyArray<{ x: number }>,
+  side: ShovelerSide,
+  currentX: number,
+  viewportWidth: number
+): number {
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < pending.length; i++) {
+    const job = pending[i];
+    if (getTinselZone(job.x, viewportWidth) !== side) continue;
+    const clampedX = clampTinselTargetX(side, job.x, viewportWidth);
+    const dist = Math.abs(clampedX - currentX);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+export function isTinselBetween(
+  currentX: number,
+  currentTargetX: number,
+  candidateX: number,
+  minMarginPx = 12
+): boolean {
+  const minX = Math.min(currentX, currentTargetX) + minMarginPx;
+  const maxX = Math.max(currentX, currentTargetX) - minMarginPx;
+  return candidateX > minX && candidateX < maxX;
 }
 
 export interface ShovelerDialogueState {

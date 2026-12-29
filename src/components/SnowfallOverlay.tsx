@@ -1,12 +1,33 @@
 import { useEffect, useRef } from 'react';
 import {
+  clampTinselTargetX,
   createShovelerDialogueState,
   getShovelerThankYouLine,
+  getShovelerTinselBetrayedLine,
+  getShovelerTinselBusySnowLine,
+  getShovelerTinselCleanLine,
+  getShovelerTinselDumpedOnMeLine,
+  getShovelerTinselJusticeLine,
+  getShovelerTinselRelievedLine,
+  getShovelerTinselSnatchLine,
+  getTinselZone,
+  isTinselBetween,
   nextShovelerLine,
+  pickNextZoneTinselJobIndex,
+  recordTinselToss,
+  shouldPauseShovelerTimer,
   SHOVELER_BUBBLE_DURATION_MS,
   SHOVELER_HELPED_PAUSE_SECONDS,
+  SHOVELER_RAGE_QUIT_COOLDOWN_SECONDS,
   type ShovelerSide,
 } from '../engine/shovelerDialogue';
+import {
+  emitTinselCleaned,
+  TINSEL_DROPPED_EVENT,
+  TINSEL_PICKED_UP_EVENT,
+  type TinselDroppedDetail,
+  type TinselPickedUpDetail,
+} from '../engine/tinselEvents';
 import { optionalAssets } from '../utils/optionalAssets';
 
 const snowshovelGif = optionalAssets.snowshovelGif;
@@ -23,7 +44,6 @@ const SNOW_CYCLE_PAUSE_SECONDS = 5;
 const SHOVELER_SPEED = 56;
 const SHOVELER_MAX_WIDTH = 112;
 const SHOVELER_MIN_MARGIN = 24;
-const CENTER_REVEAL_TEXT = 'Happy New Year :3';
 
 interface BgFlake {
   x: number;
@@ -219,50 +239,13 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
     const seedBank = () => {
       bankBins = Math.max(2, Math.ceil(width / BANK_STEP) + 1);
-
-      // Raise a soft snow mound over the centered New Year message area so
-      // the inscription is completely buried when snow is full.
-      const shell = document.querySelector<HTMLElement>('.wcpl-portal-shell');
-      const shellRect = shell?.getBoundingClientRect();
-      const moundLeft = shellRect ? Math.max(0, shellRect.left) : 0;
-      const moundRight = shellRect ? Math.min(width, shellRect.right) : width;
-      const moundCenter = (moundLeft + moundRight) / 2;
-      const moundCenterWidth = moundRight - moundLeft;
-      const moundFontSize = moundCenterWidth < 360 ? 14 : 18;
-      let moundTextWidth = CENTER_REVEAL_TEXT.length * moundFontSize * 0.62;
-      try {
-        bgCtx.save();
-        bgCtx.font = `${moundFontSize}px "MrRobot", "Courier New", monospace`;
-        moundTextWidth = bgCtx.measureText(CENTER_REVEAL_TEXT).width;
-        bgCtx.restore();
-      } catch {
-        // Fallback estimate is already assigned above
-      }
-      const moundCoreHalf = Math.min(
-        Math.max(0, moundCenterWidth * 0.46),
-        moundTextWidth / 2 + 20
-      );
-      const moundFeather = 26;
-      const moundMinHeight = moundFontSize >= 18 ? 38 : 34;
-
       bankHeights = Array.from({ length: bankBins }, (_, i) => {
         const wave =
           0.55 +
           0.24 * Math.sin(i * 0.21) +
           0.15 * Math.sin(i * 0.47 + 1.3) +
           0.06 * Math.cos(i * 0.93);
-        const baseH = Math.max(5, 25 * wave);
-        if (moundCenterWidth < 120) return baseH;
-        const binX = i * BANK_STEP;
-        const dist = Math.abs(binX - moundCenter);
-        if (dist >= moundCoreHalf + moundFeather) return baseH;
-        const t =
-          dist <= moundCoreHalf
-            ? 1
-            : 1 - (dist - moundCoreHalf) / moundFeather;
-        const smooth = t * t * (3 - 2 * t);
-        const targetMound = Math.max(moundMinHeight, baseH + 16);
-        return baseH + (targetMound - baseH) * smooth;
+        return Math.max(5, 25 * wave);
       });
       bankAdds = new Array<number>(bankBins).fill(0);
       bankRemoved = new Array<number>(bankBins).fill(0);
@@ -326,10 +309,9 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
       buildPath(0);
       const grad = ctx.createLinearGradient(0, yBase - maxH - 3, 0, yBase);
-      // Fully opaque snow so buried canvas secrets cannot ghost through the drift
-      grad.addColorStop(0, 'rgb(255, 255, 255)');
-      grad.addColorStop(0.65, 'rgb(241, 247, 253)');
-      grad.addColorStop(1, 'rgb(202, 220, 240)');
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+      grad.addColorStop(0.65, 'rgba(241, 247, 253, 0.95)');
+      grad.addColorStop(1, 'rgba(202, 220, 240, 0.92)');
       ctx.fillStyle = grad;
       ctx.fill();
 
@@ -418,6 +400,10 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       userClearedAmount: number;
       helpedThisCycle: boolean;
       pauseRemaining: number;
+      tinselJob: TinselDroppedDetail | null;
+      tinselHeld: boolean;
+      returningFromTinsel: boolean;
+      rageExiting: boolean;
     }
 
     const leftShoveler: ShovelerState = {
@@ -431,6 +417,10 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       userClearedAmount: 0,
       helpedThisCycle: false,
       pauseRemaining: 0,
+      tinselJob: null,
+      tinselHeld: false,
+      returningFromTinsel: false,
+      rageExiting: false,
     };
     const rightShoveler: ShovelerState = {
       phase: 'idle',
@@ -443,7 +433,31 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       userClearedAmount: 0,
       helpedThisCycle: false,
       pauseRemaining: 0,
+      tinselJob: null,
+      tinselHeld: false,
+      returningFromTinsel: false,
+      rageExiting: false,
     };
+    const pendingTinselJobs: TinselDroppedDetail[] = [];
+    const crossZoneReactedIds = new Set<string>();
+    const busySnowSpokenIds = new Set<string>();
+    const busySnowBubbleCooldownUntil: Record<ShovelerSide, number> = {
+      left: 0,
+      right: 0,
+    };
+    const pieceOriginZone = new Map<string, ShovelerSide>();
+    const pieceLastZone = new Map<string, ShovelerSide>();
+    const pieceHadCrossZoneToss = new Set<string>();
+    const pieceReturnToOrigin = new Set<string>();
+    let tossTimestamps: number[] = [];
+    let rageQuitCooldownRemaining = 0;
+    let tinselCleanedCount = 0;
+    let tinselSnatchCount = 0;
+    let tinselRelievedCount = 0;
+    let tinselDumpedCount = 0;
+    let tinselBusySnowCount = 0;
+    let tinselBetrayedCount = 0;
+    let tinselJusticeCount = 0;
     let shovelersStarted = false;
     let startedAnyShoveler = false;
     let helpedCountInCycle = 0;
@@ -479,18 +493,32 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       const centerWidth = portalRightLimit - portalLeftLimit;
       if (centerWidth < 120) return;
 
-      // Draw the full message underneath the snowbank; the bank painted afterwards
-      // naturally hides the letters wherever snow is still present.
+      ctx.save();
+      ctx.beginPath();
+      let hasVisibleStrip = false;
+      for (let i = 0; i < bankBins; i++) {
+        const binX = i * BANK_STEP;
+        if (binX <= portalLeftLimit - 1 || binX >= portalRightLimit + 1) continue;
+        if (getBankHeight(i) <= 4.5) {
+          ctx.rect(binX - BANK_STEP * 0.55, height - 36, BANK_STEP * 1.15, 36);
+          hasVisibleStrip = true;
+        }
+      }
+      if (!hasVisibleStrip) {
+        ctx.restore();
+        return;
+      }
+      ctx.clip();
+
       const centerX = (portalLeftLimit + portalRightLimit) / 2;
       const fontSize = centerWidth < 360 ? 14 : 18;
-      ctx.save();
       ctx.font = `${fontSize}px "MrRobot", "Courier New", monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
       ctx.shadowBlur = 4;
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(CENTER_REVEAL_TEXT, centerX, height - 13);
+      ctx.fillText('Happy New Year :3', centerX, height - 13);
       ctx.restore();
     };
 
@@ -510,23 +538,35 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       startedAnyShoveler = false;
       helpedCountInCycle = 0;
       shovelBurstAccum = 0;
-      leftShoveler.phase = 'idle';
-      leftShoveler.userClearedAmount = 0;
-      leftShoveler.helpedThisCycle = false;
-      leftShoveler.pauseRemaining = 0;
-      rightShoveler.phase = 'idle';
-      rightShoveler.userClearedAmount = 0;
-      rightShoveler.helpedThisCycle = false;
-      rightShoveler.pauseRemaining = 0;
+      for (const s of [leftShoveler, rightShoveler]) {
+        if (s.tinselJob && !s.tinselHeld) {
+          pendingTinselJobs.unshift(s.tinselJob);
+        }
+        s.tinselJob = null;
+        s.tinselHeld = false;
+        s.returningFromTinsel = false;
+        s.rageExiting = false;
+        s.phase = 'idle';
+        s.userClearedAmount = 0;
+        s.helpedThisCycle = false;
+        s.pauseRemaining = 0;
+      }
       centerEverFullyGrown = false;
       centerUserClearedAmount = 0;
       updatePortalLimits();
       renderShoveler(leftShovelerRef.current, leftShoveler, false, 'left');
       renderShoveler(rightShovelerRef.current, rightShoveler, false, 'right');
+      dispatchNextTinselJob();
     };
 
     let dialogueState = createShovelerDialogueState();
-    let activeBubble: { side: ShovelerSide; text: string; expiresAt: number } | null = null;
+    const activeBubbles: Record<
+      ShovelerSide,
+      { text: string; expiresAt: number } | null
+    > = {
+      left: null,
+      right: null,
+    };
 
     const getBubbleRefs = (side: ShovelerSide) =>
       side === 'left'
@@ -558,22 +598,18 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       const { box, text, tail } = getBubbleRefs(side);
       if (!box || !text || !tail) return;
 
+      const bubble = activeBubbles[side];
       const now = performance.now();
-      if (
-        !visible ||
-        !activeBubble ||
-        activeBubble.side !== side ||
-        now >= activeBubble.expiresAt
-      ) {
-        if (activeBubble && activeBubble.side === side && now >= activeBubble.expiresAt) {
-          activeBubble = null;
+      if (!visible || !bubble || now >= bubble.expiresAt) {
+        if (bubble && now >= bubble.expiresAt) {
+          activeBubbles[side] = null;
         }
         hideBubble(side);
         return;
       }
 
-      if (text.textContent !== activeBubble.text) {
-        text.textContent = activeBubble.text;
+      if (text.textContent !== bubble.text) {
+        text.textContent = bubble.text;
       }
 
       const bubbleW = box.offsetWidth || 180;
@@ -608,17 +644,407 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         return;
       }
       const desiredSrc =
-        s.phase === 'out' || s.phase === 'pause' ? snowshovelWalkPng : snowshovelGif;
+        s.phase === 'out' || s.phase === 'pause' || s.tinselHeld
+          ? snowshovelWalkPng
+          : snowshovelGif;
       if (img.getAttribute('src') !== desiredSrc) {
         img.setAttribute('src', desiredSrc);
       }
       img.style.width = `${s.width}px`;
       img.style.transform = `translate3d(${s.x - s.width / 2}px, 0, 0) scaleX(${s.flip ? -1 : 1})`;
+      // Bring shoveler in front of the portal footer when walking out to sweep up dropped tinsel
+      img.style.zIndex = s.tinselJob || s.returningFromTinsel || s.rageExiting ? '17' : '';
       img.style.opacity = '1';
       img.style.pointerEvents = 'auto';
       img.style.cursor = 'pointer';
       updateBubblePosition(side, img, s, true);
     };
+
+    const startTinselJob = (side: ShovelerSide, job: TinselDroppedDetail) => {
+      updatePortalLimits();
+      const s = side === 'left' ? leftShoveler : rightShoveler;
+      const isLeft = side === 'left';
+      const margin = isLeft ? portalLeftLimit : width - portalRightLimit;
+      const spriteWidth = Math.min(
+        SHOVELER_MAX_WIDTH,
+        Math.max(44, Math.max(margin, 72) * 0.72)
+      );
+      const startX = isLeft ? -spriteWidth / 2 : width + spriteWidth / 2;
+      const targetX = clampTinselTargetX(side, job.x, width);
+      s.width = spriteWidth;
+      s.startX = startX;
+      s.x = startX;
+      s.targetX = targetX;
+      s.dir = targetX >= startX ? 1 : -1;
+      s.flip = s.dir === -1;
+      s.pauseRemaining = 0;
+      s.tinselJob = job;
+      s.tinselHeld = false;
+      s.returningFromTinsel = false;
+      s.phase = 'in';
+    };
+
+    const clearPieceTracking = (id: string) => {
+      crossZoneReactedIds.delete(id);
+      busySnowSpokenIds.delete(id);
+      pieceOriginZone.delete(id);
+      pieceLastZone.delete(id);
+      pieceHadCrossZoneToss.delete(id);
+      pieceReturnToOrigin.delete(id);
+    };
+
+    const removePendingJobById = (id: string) => {
+      for (let i = pendingTinselJobs.length - 1; i >= 0; i--) {
+        if (pendingTinselJobs[i].id === id) {
+          pendingTinselJobs.splice(i, 1);
+        }
+      }
+    };
+
+    const triggerRageQuit = () => {
+      rageQuitCooldownRemaining = SHOVELER_RAGE_QUIT_COOLDOWN_SECONDS;
+      tossTimestamps = [];
+
+      // Both shovelers silently hide their bubbles and abandon the scene for 15s
+      for (const side of ['left', 'right'] as const) {
+        activeBubbles[side] = null;
+        hideBubble(side);
+        const s = side === 'left' ? leftShoveler : rightShoveler;
+        if (s.tinselJob) {
+          removePendingJobById(s.tinselJob.id);
+          pendingTinselJobs.push(s.tinselJob);
+        }
+        s.tinselJob = null;
+        s.tinselHeld = false;
+        s.returningFromTinsel = false;
+        s.pauseRemaining = 0;
+
+        const isVisible = s.phase === 'in' || s.phase === 'pause' || s.phase === 'out';
+        if (isVisible) {
+          const isLeft = side === 'left';
+          const exitX = isLeft ? -Math.max(s.width, 44) / 2 : width + Math.max(s.width, 44) / 2;
+          s.startX = exitX;
+          s.targetX = exitX;
+          s.dir = isLeft ? -1 : 1;
+          s.flip = s.dir === -1;
+          s.phase = 'out';
+          s.rageExiting = true;
+          const img = isLeft ? leftShovelerRef.current : rightShovelerRef.current;
+          renderShoveler(img, s, true, side);
+        } else {
+          s.rageExiting = false;
+        }
+      }
+    };
+
+    const maybeShowCrossZoneReaction = (side: ShovelerSide, job: TinselDroppedDetail) => {
+      if (crossZoneReactedIds.has(job.id)) return;
+      const originSide = job.handedOffFrom ?? job.side;
+      if (originSide === side) return;
+      crossZoneReactedIds.add(job.id);
+
+      const isReturnToOrigin = pieceReturnToOrigin.has(job.id);
+      const grumpyLine = isReturnToOrigin
+        ? getShovelerTinselBetrayedLine(tinselBetrayedCount++)
+        : getShovelerTinselDumpedOnMeLine(tinselDumpedCount++);
+      showShovelerBubble(side, grumpyLine, false);
+
+      // If this was dropped directly onto the other side while origin shoveler is visible, let them react too
+      if (!job.handedOffFrom) {
+        const other = originSide === 'left' ? leftShoveler : rightShoveler;
+        const otherVisible =
+          other.phase === 'in' || other.phase === 'pause' || other.phase === 'out';
+        if (otherVisible && !other.rageExiting) {
+          const happyLine = isReturnToOrigin
+            ? getShovelerTinselJusticeLine(tinselJusticeCount++)
+            : getShovelerTinselRelievedLine(tinselRelievedCount++);
+          showShovelerBubble(originSide, happyLine, false);
+        }
+      }
+    };
+
+    const hasPendingZoneJob = (side: ShovelerSide): boolean =>
+      pickNextZoneTinselJobIndex(pendingTinselJobs, side, 0, width) !== -1;
+
+    const assignNextZoneTinselJob = (side: ShovelerSide, s: ShovelerState): boolean => {
+      const nextIdx = pickNextZoneTinselJobIndex(pendingTinselJobs, side, s.x, width);
+      if (nextIdx === -1) return false;
+      const [nextJob] = pendingTinselJobs.splice(nextIdx, 1);
+      s.tinselJob = nextJob;
+      s.tinselHeld = false;
+      s.returningFromTinsel = false;
+      s.targetX = clampTinselTargetX(side, nextJob.x, width);
+      s.dir = s.targetX >= s.x ? 1 : -1;
+      s.flip = s.dir === -1;
+      s.pauseRemaining = 0;
+      s.phase = 'in';
+      maybeShowCrossZoneReaction(side, nextJob);
+      const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
+      renderShoveler(img, s, true, side);
+      return true;
+    };
+
+    const dispatchNextTinselJob = () => {
+      if (
+        !snowshovelGif ||
+        !snowshovelWalkPng ||
+        pendingTinselJobs.length === 0 ||
+        rageQuitCooldownRemaining > 0
+      ) {
+        return;
+      }
+
+      for (const side of ['left', 'right'] as const) {
+        const s = side === 'left' ? leftShoveler : rightShoveler;
+        if (s.tinselJob || s.tinselHeld || s.rageExiting) continue;
+
+        // Already walking back out after a tinsel cleanup: turn around right here for more pieces in this zone
+        if (s.returningFromTinsel && s.phase === 'out') {
+          assignNextZoneTinselJob(side, s);
+          continue;
+        }
+
+        if ((s.phase === 'idle' || s.phase === 'done') && !s.returningFromTinsel) {
+          const entryX = side === 'left' ? 0 : width;
+          const nextIdx = pickNextZoneTinselJobIndex(pendingTinselJobs, side, entryX, width);
+          if (nextIdx === -1) continue;
+          const [job] = pendingTinselJobs.splice(nextIdx, 1);
+          startTinselJob(side, job);
+          maybeShowCrossZoneReaction(side, job);
+          const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
+          renderShoveler(img, s, true, side);
+        }
+      }
+    };
+
+    const reducedMotionCleanupTimers = new Map<string, number>();
+    const clearReducedMotionTimer = (id: string) => {
+      const existing = reducedMotionCleanupTimers.get(id);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+        reducedMotionCleanupTimers.delete(id);
+      }
+    };
+
+    const handleTinselPickedUp = (event: Event) => {
+      const detail = (event as CustomEvent<TinselPickedUpDetail>).detail;
+      if (!detail || typeof detail.id !== 'string') return;
+      if (prefersReducedMotion) {
+        clearReducedMotionTimer(detail.id);
+        return;
+      }
+      if (!snowshovelGif || !snowshovelWalkPng) return;
+      removePendingJobById(detail.id);
+      crossZoneReactedIds.delete(detail.id);
+
+      if (rageQuitCooldownRemaining > 0) return;
+
+      for (const side of ['left', 'right'] as const) {
+        const s = side === 'left' ? leftShoveler : rightShoveler;
+        if (s.tinselJob?.id !== detail.id || s.rageExiting) continue;
+        s.tinselHeld = true;
+        const line = getShovelerTinselSnatchLine(tinselSnatchCount);
+        tinselSnatchCount += 1;
+        showShovelerBubble(side, line, false);
+        const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
+        renderShoveler(
+          img,
+          s,
+          s.phase === 'in' || s.phase === 'pause' || s.phase === 'out',
+          side
+        );
+      }
+    };
+
+    const handleTinselDropped = (event: Event) => {
+      const detail = (event as CustomEvent<TinselDroppedDetail>).detail;
+      if (!detail || typeof detail.id !== 'string' || typeof detail.x !== 'number') return;
+      if (prefersReducedMotion) {
+        clearReducedMotionTimer(detail.id);
+        const timerId = window.setTimeout(() => {
+          reducedMotionCleanupTimers.delete(detail.id);
+          emitTinselCleaned({ id: detail.id, side: detail.side });
+        }, 1200);
+        reducedMotionCleanupTimers.set(detail.id, timerId);
+        return;
+      }
+      if (!snowshovelGif || !snowshovelWalkPng) return;
+
+      const newSide: ShovelerSide = getTinselZone(detail.x, width);
+
+      // During rage-quit cooldown, keep newly dropped tinsel queued silently until cooldown ends
+      if (rageQuitCooldownRemaining > 0) {
+        if (!pieceOriginZone.has(detail.id)) {
+          pieceOriginZone.set(detail.id, newSide);
+        }
+        pieceLastZone.set(detail.id, newSide);
+        removePendingJobById(detail.id);
+        pendingTinselJobs.push(detail);
+        return;
+      }
+
+      const prevTrackedZone = pieceLastZone.get(detail.id);
+      const hasPreviousDrop = prevTrackedZone !== undefined;
+      if (!pieceOriginZone.has(detail.id)) {
+        pieceOriginZone.set(detail.id, newSide);
+      }
+      const isCrossZoneFromPrev = hasPreviousDrop
+        ? prevTrackedZone !== newSide
+        : detail.side !== newSide;
+      const isReturnToOrigin =
+        isCrossZoneFromPrev &&
+        pieceHadCrossZoneToss.has(detail.id) &&
+        pieceOriginZone.get(detail.id) === newSide;
+
+      const checkAndHandleCrossZoneToss = (): boolean /* true if rage-quit triggered */ => {
+        if (!isCrossZoneFromPrev) return false;
+        const result = recordTinselToss(tossTimestamps, Date.now());
+        tossTimestamps = result.timestamps;
+        if (result.triggered) {
+          removePendingJobById(detail.id);
+          pendingTinselJobs.push(detail);
+          triggerRageQuit();
+          return true;
+        }
+        pieceHadCrossZoneToss.add(detail.id);
+        if (isReturnToOrigin) pieceReturnToOrigin.add(detail.id);
+        else pieceReturnToOrigin.delete(detail.id);
+        return false;
+      };
+
+      // If a shoveler is already out for this exact piece, turn them around or hand off across zones
+      for (const side of ['left', 'right'] as const) {
+        const s = side === 'left' ? leftShoveler : rightShoveler;
+        if (s.tinselJob?.id !== detail.id) continue;
+        const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
+
+        if (newSide === side) {
+          s.tinselHeld = false;
+          s.tinselJob = detail;
+          s.targetX = clampTinselTargetX(side, detail.x, width);
+          s.dir = s.targetX >= s.x ? 1 : -1;
+          s.flip = s.dir === -1;
+          s.phase = 'in';
+          renderShoveler(img, s, true, side);
+          return;
+        }
+
+        if (checkAndHandleCrossZoneToss()) {
+          pieceLastZone.set(detail.id, newSide);
+          return;
+        }
+        pieceLastZone.set(detail.id, newSide);
+
+        // Dropped in the opposite zone: relieved ("Ha!") or justice served ("Justice!")
+        s.tinselJob = null;
+        s.tinselHeld = false;
+        s.returningFromTinsel = true;
+        s.phase = 'pause';
+        s.pauseRemaining = 1.4;
+        const happyLine = isReturnToOrigin
+          ? getShovelerTinselJusticeLine(tinselJusticeCount++)
+          : getShovelerTinselRelievedLine(tinselRelievedCount++);
+        showShovelerBubble(side, happyLine, false);
+        renderShoveler(img, s, true, side);
+
+        removePendingJobById(detail.id);
+        crossZoneReactedIds.delete(detail.id);
+        const handoffJob: TinselDroppedDetail = { ...detail, handedOffFrom: side };
+        pendingTinselJobs.push(handoffJob);
+
+        // If the receiving shoveler is already visible (e.g. shoveling snow), let them react immediately
+        const targetShoveler = newSide === 'left' ? leftShoveler : rightShoveler;
+        const targetVisible =
+          targetShoveler.phase === 'in' ||
+          targetShoveler.phase === 'pause' ||
+          targetShoveler.phase === 'out';
+        if (targetVisible && !targetShoveler.rageExiting) {
+          maybeShowCrossZoneReaction(newSide, handoffJob);
+        }
+
+        dispatchNextTinselJob();
+        return;
+      }
+
+      if (checkAndHandleCrossZoneToss()) {
+        pieceLastZone.set(detail.id, newSide);
+        return;
+      }
+      pieceLastZone.set(detail.id, newSide);
+
+      removePendingJobById(detail.id);
+      crossZoneReactedIds.delete(detail.id);
+
+      const zoneShoveler = newSide === 'left' ? leftShoveler : rightShoveler;
+      const queuedJob: TinselDroppedDetail =
+        hasPreviousDrop && isCrossZoneFromPrev
+          ? { ...detail, handedOffFrom: prevTrackedZone }
+          : detail;
+
+      // If this zone's shoveler is busy clearing snow, keep going & grumble once (anti-spam)
+      const isBusyShovelingSnow =
+        (zoneShoveler.phase === 'in' ||
+          zoneShoveler.phase === 'pause' ||
+          zoneShoveler.phase === 'out') &&
+        !zoneShoveler.tinselJob &&
+        !zoneShoveler.returningFromTinsel &&
+        !zoneShoveler.rageExiting;
+
+      if (isBusyShovelingSnow) {
+        if (isCrossZoneFromPrev) {
+          maybeShowCrossZoneReaction(newSide, queuedJob);
+          if (hasPreviousDrop && prevTrackedZone) {
+            const other = prevTrackedZone === 'left' ? leftShoveler : rightShoveler;
+            const otherVisible =
+              other.phase === 'in' || other.phase === 'pause' || other.phase === 'out';
+            if (otherVisible && !other.rageExiting) {
+              const happyLine = isReturnToOrigin
+                ? getShovelerTinselJusticeLine(tinselJusticeCount++)
+                : getShovelerTinselRelievedLine(tinselRelievedCount++);
+              showShovelerBubble(prevTrackedZone, happyLine, false);
+            }
+          }
+        } else if (!busySnowSpokenIds.has(detail.id)) {
+          const nowMs = performance.now();
+          busySnowSpokenIds.add(detail.id);
+          if (nowMs >= busySnowBubbleCooldownUntil[newSide]) {
+            busySnowBubbleCooldownUntil[newSide] = nowMs + 2500;
+            showShovelerBubble(
+              newSide,
+              getShovelerTinselBusySnowLine(tinselBusySnowCount++),
+              false
+            );
+          }
+        }
+        pendingTinselJobs.push(queuedJob);
+        return;
+      }
+
+      // If this zone's shoveler is walking toward a farther piece, sweep this closer on-the-way piece first
+      if (
+        zoneShoveler.phase === 'in' &&
+        zoneShoveler.tinselJob &&
+        !zoneShoveler.tinselHeld
+      ) {
+        const clampedNewX = clampTinselTargetX(newSide, detail.x, width);
+        if (isTinselBetween(zoneShoveler.x, zoneShoveler.targetX, clampedNewX)) {
+          pendingTinselJobs.push(zoneShoveler.tinselJob);
+          zoneShoveler.tinselJob = queuedJob;
+          zoneShoveler.targetX = clampedNewX;
+          zoneShoveler.dir = clampedNewX >= zoneShoveler.x ? 1 : -1;
+          zoneShoveler.flip = zoneShoveler.dir === -1;
+          maybeShowCrossZoneReaction(newSide, queuedJob);
+          const img = newSide === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
+          renderShoveler(img, zoneShoveler, true, newSide);
+          return;
+        }
+      }
+
+      pendingTinselJobs.push(queuedJob);
+      dispatchNextTinselJob();
+    };
+    window.addEventListener(TINSEL_DROPPED_EVENT, handleTinselDropped);
+    window.addEventListener(TINSEL_PICKED_UP_EVENT, handleTinselPickedUp);
 
     const setupShovelers = () => {
       shovelersStarted = true;
@@ -631,6 +1057,10 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         margin: number,
         isLeft: boolean
       ) => {
+        if (s.tinselJob || s.returningFromTinsel) {
+          startedAnyShoveler = true;
+          return;
+        }
         if (margin < SHOVELER_MIN_MARGIN) {
           s.phase = 'done';
           return;
@@ -666,13 +1096,13 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       renderShoveler(
         leftShovelerRef.current,
         leftShoveler,
-        leftShoveler.phase === 'in',
+        leftShoveler.phase === 'in' || leftShoveler.phase === 'pause' || leftShoveler.phase === 'out',
         'left'
       );
       renderShoveler(
         rightShovelerRef.current,
         rightShoveler,
-        rightShoveler.phase === 'in',
+        rightShoveler.phase === 'in' || rightShoveler.phase === 'pause' || rightShoveler.phase === 'out',
         'right'
       );
     };
@@ -750,15 +1180,22 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       return hasAnyBin;
     };
 
-    const showShovelerBubble = (side: ShovelerSide, text: string) => {
+    const showShovelerBubble = (
+      side: ShovelerSide,
+      text: string,
+      hideOther = true
+    ) => {
       const s = side === 'left' ? leftShoveler : rightShoveler;
       const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
-      activeBubble = {
-        side,
+      activeBubbles[side] = {
         text,
         expiresAt: performance.now() + SHOVELER_BUBBLE_DURATION_MS,
       };
-      hideBubble(side === 'left' ? 'right' : 'left');
+      if (hideOther) {
+        const other: ShovelerSide = side === 'left' ? 'right' : 'left';
+        activeBubbles[other] = null;
+        hideBubble(other);
+      }
       if (img) {
         updateBubblePosition(side, img, s, true);
       }
@@ -783,9 +1220,21 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       dt: number,
       side: ShovelerSide
     ) => {
+      if (s.tinselHeld) {
+        renderShoveler(
+          img,
+          s,
+          s.phase === 'in' || s.phase === 'pause' || s.phase === 'out',
+          side
+        );
+        return;
+      }
       if (s.phase === 'pause') {
         s.pauseRemaining -= dt;
         if (s.pauseRemaining <= 0) {
+          if (s.returningFromTinsel && assignNextZoneTinselJob(side, s)) {
+            return;
+          }
           s.phase = 'out';
           s.targetX = s.startX;
           const exitDir: 1 | -1 = side === 'left' ? -1 : 1;
@@ -796,9 +1245,12 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         const step = SHOVELER_SPEED * dt;
         if (s.dir === 1) s.x = Math.min(s.targetX, s.x + step);
         else s.x = Math.max(s.targetX, s.x - step);
-        clearBankInFront(s, dt);
 
-        if (s.phase === 'in') {
+        if (!s.tinselJob && !s.returningFromTinsel && !s.rageExiting) {
+          clearBankInFront(s, dt);
+        }
+
+        if (s.phase === 'in' && !s.tinselJob && !s.rageExiting) {
           maybeTriggerHelped(side, s);
         }
 
@@ -806,13 +1258,33 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
           const reached =
             s.dir === 1 ? s.x >= s.targetX - 0.01 : s.x <= s.targetX + 0.01;
           if (reached) {
-            if (s.phase === 'in') {
+            if (s.phase === 'in' && s.tinselJob) {
+              const sweptJob = s.tinselJob;
+              s.tinselJob = null;
+              s.returningFromTinsel = true;
+              clearPieceTracking(sweptJob.id);
+              emitTinselCleaned({ id: sweptJob.id, side: sweptJob.side });
+              for (let i = 0; i < 6; i++) {
+                spawnShovelBurst(s, sweptJob.x, 8);
+              }
+              const line = getShovelerTinselCleanLine(tinselCleanedCount, sweptJob.kind);
+              tinselCleanedCount += 1;
+              showShovelerBubble(side, line);
+              s.phase = 'pause';
+              s.pauseRemaining = hasPendingZoneJob(side)
+                ? 0.9
+                : SHOVELER_HELPED_PAUSE_SECONDS;
+            } else if (s.phase === 'in') {
               s.phase = 'out';
               s.targetX = s.startX;
               s.dir = s.dir === 1 ? -1 : 1;
               s.flip = s.dir === -1;
+            } else if (s.rageExiting) {
+              s.rageExiting = false;
+              s.phase = shovelersStarted ? 'done' : 'idle';
             } else {
-              s.phase = 'done';
+              s.phase = s.returningFromTinsel && !shovelersStarted ? 'idle' : 'done';
+              s.returningFromTinsel = false;
             }
           }
         }
@@ -828,8 +1300,9 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     const handleShovelerClick = (side: ShovelerSide) => {
       const s = side === 'left' ? leftShoveler : rightShoveler;
       const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
-      // Keep the thank-you bubble readable during the pre-turnaround pause
-      if (!img || (s.phase !== 'in' && s.phase !== 'out')) return;
+      // Keep the thank-you bubble readable during the pre-turnaround pause,
+      // and don't override reaction bubbles while holding tinsel or rage-exiting
+      if (!img || s.tinselHeld || s.rageExiting || (s.phase !== 'in' && s.phase !== 'out')) return;
 
       const result = nextShovelerLine(dialogueState, side);
       dialogueState = result.nextState;
@@ -1193,6 +1666,12 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         window.removeEventListener('scroll', handleScroll);
         window.removeEventListener('scroll', handleReducedScroll);
         window.removeEventListener('resize', handleResize);
+        window.removeEventListener(TINSEL_DROPPED_EVENT, handleTinselDropped);
+        window.removeEventListener(TINSEL_PICKED_UP_EVENT, handleTinselPickedUp);
+        for (const timerId of reducedMotionCleanupTimers.values()) {
+          window.clearTimeout(timerId);
+        }
+        reducedMotionCleanupTimers.clear();
         leftImgEl?.removeEventListener('click', handleLeftShovelerClick);
         rightImgEl?.removeEventListener('click', handleRightShovelerClick);
         mutationObserver.disconnect();
@@ -1218,10 +1697,28 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
       const pushDecay = Math.exp(-2.4 * dt);
 
-      if (bankPauseRemaining > 0) {
-        bankPauseRemaining = Math.max(0, bankPauseRemaining - dt);
-      } else {
-        bankCycleElapsed += dt;
+      if (rageQuitCooldownRemaining > 0) {
+        rageQuitCooldownRemaining = Math.max(0, rageQuitCooldownRemaining - dt);
+      }
+
+      const timerPausedForTinsel = shouldPauseShovelerTimer({
+        leftHasTinselJob: Boolean(leftShoveler.tinselJob),
+        rightHasTinselJob: Boolean(rightShoveler.tinselJob),
+        leftReturningFromTinsel: leftShoveler.returningFromTinsel,
+        rightReturningFromTinsel: rightShoveler.returningFromTinsel,
+        pendingJobsCount: pendingTinselJobs.length,
+        rageQuitCooldownActive:
+          rageQuitCooldownRemaining > 0 ||
+          leftShoveler.rageExiting ||
+          rightShoveler.rageExiting,
+      });
+
+      if (!timerPausedForTinsel) {
+        if (bankPauseRemaining > 0) {
+          bankPauseRemaining = Math.max(0, bankPauseRemaining - dt);
+        } else {
+          bankCycleElapsed += dt;
+        }
       }
 
       for (let i = 0; i < bankBins; i++) {
@@ -1234,6 +1731,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       // untouched bins share the exact 60s curve; user-brushed center bins regrow smoothly
       // at the same rate after cooldown instead of snapping back up in a single frame.
       const fillInProgress =
+        !timerPausedForTinsel &&
         bankPauseRemaining <= 0 &&
         bankCycleElapsed > 0 &&
         bankCycleElapsed < SNOW_BANK_FILL_SECONDS;
@@ -1241,7 +1739,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       const fill = 1 - Math.pow(1 - p, 3);
       for (let i = 0; i < bankBins; i++) {
         if (bankUserBrushed[i]) {
-          if (bankBrushCooldown[i] > 0 || bankPauseRemaining > 0) continue;
+          if (bankBrushCooldown[i] > 0 || bankPauseRemaining > 0 || timerPausedForTinsel) continue;
           const growPerSec = bankHeights[i] / SNOW_BANK_FILL_SECONDS;
           bankRemoved[i] = Math.max(0, bankRemoved[i] - growPerSec * dt);
           if (bankRemoved[i] <= 0.01) {
@@ -1259,11 +1757,13 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
       if (
         !shovelersStarted &&
+        !timerPausedForTinsel &&
         bankPauseRemaining <= 0 &&
         bankCycleElapsed >= SHOVELER_DELAY_SECONDS
       ) {
         setupShovelers();
       }
+      dispatchNextTinselJob();
       updateShoveler(leftShoveler, leftShovelerRef.current, dt, 'left');
       updateShoveler(rightShoveler, rightShovelerRef.current, dt, 'right');
 
@@ -1404,6 +1904,8 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener(TINSEL_DROPPED_EVENT, handleTinselDropped);
+      window.removeEventListener(TINSEL_PICKED_UP_EVENT, handleTinselPickedUp);
       leftImgEl?.removeEventListener('click', handleLeftShovelerClick);
       rightImgEl?.removeEventListener('click', handleRightShovelerClick);
       mutationObserver.disconnect();
@@ -1450,7 +1952,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
             role="status"
             aria-live="polite"
             data-testid="snow-shoveler-bubble-left"
-            className="pointer-events-none invisible fixed bottom-0 left-0 z-[16] max-w-[205px] rounded-[6px] border border-black bg-[#FFFFCC] px-2.5 py-1.5 font-[Tahoma,Arial,sans-serif] text-[11px] leading-snug text-black opacity-0 shadow-[2px_2px_0_rgba(0,0,0,0.45)]"
+            className="pointer-events-none invisible fixed bottom-0 left-0 z-[18] max-w-[205px] rounded-[6px] border border-black bg-[#FFFFCC] px-2.5 py-1.5 font-[Tahoma,Arial,sans-serif] text-[11px] leading-snug text-black opacity-0 shadow-[2px_2px_0_rgba(0,0,0,0.45)]"
           >
             <span ref={leftBubbleTextRef} />
             <span
@@ -1466,7 +1968,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
             role="status"
             aria-live="polite"
             data-testid="snow-shoveler-bubble-right"
-            className="pointer-events-none invisible fixed bottom-0 left-0 z-[16] max-w-[205px] rounded-[6px] border border-black bg-[#FFFFCC] px-2.5 py-1.5 font-[Tahoma,Arial,sans-serif] text-[11px] leading-snug text-black opacity-0 shadow-[2px_2px_0_rgba(0,0,0,0.45)]"
+            className="pointer-events-none invisible fixed bottom-0 left-0 z-[18] max-w-[205px] rounded-[6px] border border-black bg-[#FFFFCC] px-2.5 py-1.5 font-[Tahoma,Arial,sans-serif] text-[11px] leading-snug text-black opacity-0 shadow-[2px_2px_0_rgba(0,0,0,0.45)]"
           >
             <span ref={rightBubbleTextRef} />
             <span
