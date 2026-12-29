@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 const BULB_COLORS = [
   { body: '#ffd65c', glow: 'rgba(255, 214, 92, 0.72)', cap: '#2b3a2e' }, // warm gold
@@ -8,25 +8,54 @@ const BULB_COLORS = [
 ];
 
 const BULB_COUNT = 22;
+const GARLAND_HEIGHT = 28;
 
 export function HolidayGarland({
   interactive = true,
   bulbCount = BULB_COUNT,
   sagCount = 4,
+  width: widthProp = 920,
 }: {
   interactive?: boolean;
   bulbCount?: number;
   sagCount?: number;
+  width?: number;
 } = {}) {
   const [swayingIdx, setSwayingIdx] = useState<number | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(widthProp);
 
-  const width = 920;
-  const height = 28;
-  const span = width / sagCount;
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateWidth = () => {
+      const nextWidth = el.clientWidth;
+      if (nextWidth > 0) {
+        setWidth((prev) => (Math.abs(prev - nextWidth) < 0.5 ? prev : nextWidth));
+      }
+    };
+
+    updateWidth();
+
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateWidth);
+      return () => window.removeEventListener('resize', updateWidth);
+    }
+
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [widthProp]);
+
+  const height = GARLAND_HEIGHT;
+  const safeSagCount = Math.max(1, sagCount);
+  const safeBulbCount = Math.max(1, bulbCount);
+  const span = width / safeSagCount;
 
   // Build drooping cable path across the top of the header
   const wireParts: string[] = [`M 0 3`];
-  for (let s = 0; s < sagCount; s++) {
+  for (let s = 0; s < safeSagCount; s++) {
     const x1 = s * span;
     const xMid = x1 + span * 0.5;
     const x2 = x1 + span;
@@ -41,9 +70,8 @@ export function HolidayGarland({
     return (1 - t) * (1 - t) * 3 + 2 * (1 - t) * t * 20 + t * t * 3;
   };
 
-  const bulbs = Array.from({ length: Math.max(1, bulbCount) }, (_, idx) => {
-    const x =
-      bulbCount <= 1 ? width / 2 : 18 + (idx * (width - 36)) / (bulbCount - 1);
+  const bulbs = Array.from({ length: safeBulbCount }, (_, idx) => {
+    const x = ((idx + 0.5) * width) / safeBulbCount;
     const y = getWireY(x);
     const palette = BULB_COLORS[idx % BULB_COLORS.length];
     return { idx, x, y, palette, group: idx % 2 === 0 ? 'a' : 'b' };
@@ -51,13 +79,13 @@ export function HolidayGarland({
 
   return (
     <div
+      ref={containerRef}
       aria-hidden="true"
       className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[28px] overflow-hidden select-none"
     >
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="none"
-        className="h-full w-full overflow-visible"
+        className="block h-full w-full overflow-visible"
       >
         {/* Dark green classic garland cable */}
         <path

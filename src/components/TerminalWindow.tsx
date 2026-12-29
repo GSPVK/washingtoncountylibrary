@@ -782,15 +782,20 @@ export function TerminalWindow({
         {state.garlandActive && (
           <div
             data-testid="terminal-garland"
-            className="pointer-events-none absolute inset-x-0 top-full z-30 flex h-[24px] w-full overflow-hidden"
+            className="pointer-events-none absolute inset-x-0 top-full z-30 flex h-[28px] w-full overflow-hidden"
           >
             {Array.from({ length: 10 }, (_, index) => (
               <div
                 key={index}
                 data-testid="terminal-garland-tile"
-                className="relative h-full w-[420px] max-w-[88vw] shrink-0 overflow-hidden"
+                className="relative h-full w-[420px] shrink-0 overflow-hidden"
               >
-                <HolidayGarland interactive={false} bulbCount={12} sagCount={3} />
+                <HolidayGarland
+                  interactive={false}
+                  bulbCount={12}
+                  sagCount={3}
+                  width={420}
+                />
               </div>
             ))}
           </div>
