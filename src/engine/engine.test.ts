@@ -1053,18 +1053,74 @@ test('cheat preview commands are case-sensitive and never alter progress or arch
   assert.equal(csAch.nextState.unlockedAchievements.length, 0);
 });
 
-test('passwordless easter-egg user gspvk on LIB-WEB-01 lands in home and returns to library-admin on exit', () => {
+test('SSHTOCS30 cheat connects directly to CS30 only in strict uppercase', () => {
+  const base = createInitialGameState('admin');
+
+  for (const wrong of ['sshtocs30', 'SshtoCs30', 'SSHTOcs30']) {
+    const res = processTerminalInput(base, wrong);
+    assert.equal(res.nextState.activeServer, 'LIB-WEB-01', wrong);
+    assert.equal(res.startEcorpTransition, undefined, wrong);
+    assert.ok(
+      res.nextState.terminalLines.some((l) => l.text.includes(`${wrong}: command not found`)),
+      wrong
+    );
+  }
+
+  const res = processTerminalInput(base, 'SSHTOCS30');
+  assert.equal(res.startEcorpTransition, true);
+  assert.equal(res.nextState.activeServer, 'BKUW300PS345672');
+  assert.equal(res.nextState.activeUser, 'e_maint');
+  assert.equal(res.nextState.transitionPhase, 'dimming');
+  assert.equal(res.nextState.cwdByServer.BKUW300PS345672, '/home/e_maint');
+  assert.equal(res.nextState.discoveredClues.includes('ecorp-ssh-connected'), true);
+  assert.ok(
+    res.nextState.terminalLines.some((l) =>
+      l.text.includes('E-CORP INTERNAL INFRASTRUCTURE // NODE: BKUW300PS345672 (CS30)')
+    )
+  );
+});
+
+test('gspvk on LIB-WEB-01 requires password 8008513377, lands in home and returns to library-admin on exit', () => {
   const base = { ...createInitialGameState('admin'), consoleOpen: true };
   let state = runCmds(base, ['cd /opt/library', 'su gspvk']).state;
+  assert.equal(state.activeUser, 'library-admin');
+  assert.equal(state.pendingPrompt?.type, 'su-password');
+  state = runCmds(state, ['8008513377']).state;
   assert.equal(state.activeUser, 'gspvk');
   assert.equal(state.cwdByServer['LIB-WEB-01'], '/home/gspvk');
   assert.equal(state.pendingPrompt, null);
+  assert.ok(state.unlockedAchievements.includes('ach-root-gspvk'));
   assert.equal(getPromptParts(state).label, 'gspvk@LIB-WEB-01:~$');
+
+  const wrongPassword = runCmds(base, ['su gspvk', '00000000']).state;
+  assert.equal(wrongPassword.activeUser, 'library-admin');
+  assert.ok(wrongPassword.terminalLines.some((l) => l.text.includes('su: Authentication failure')));
+
+  // Opening whatisit.txt requires explicit [y/n] confirmation
+  const askWhatisit = processTerminalInput(state, 'cat whatisit.txt');
+  assert.equal(askWhatisit.nextState.pendingPrompt?.type, 'whatisit-confirm');
+  assert.ok(
+    askWhatisit.nextState.terminalLines.some((l) =>
+      l.text.includes('whatisit.txt contains secret terminal commands')
+    )
+  );
+  const declined = processTerminalInput(askWhatisit.nextState, 'n');
+  assert.equal(declined.nextState.pendingPrompt, null);
+  assert.ok(declined.nextState.terminalLines.some((l) => l.text === 'Cancelled.'));
+  assert.ok(!declined.nextState.terminalLines.some((l) => l.text.includes('matrix\nfsociety')));
+  const invalidAnswer = processTerminalInput(askWhatisit.nextState, 'maybe');
+  assert.equal(invalidAnswer.nextState.pendingPrompt?.type, 'whatisit-confirm');
+  assert.ok(invalidAnswer.nextState.terminalLines.some((l) => l.text === 'Please answer y or n.'));
+  const confirmedWhatisit = processTerminalInput(
+    processTerminalInput(state, 'cat whatisit.txt').nextState,
+    'y'
+  );
+  assert.equal(confirmedWhatisit.nextState.pendingPrompt, null);
+  state = confirmedWhatisit.nextState;
 
   const asGspvk = runCmds(state, [
     'pwd',
     'ls',
-    'cat whatisit.txt',
     'cat wtf.txt',
     'cat music.txt',
     'cat videos.txt',
@@ -1075,9 +1131,39 @@ test('passwordless easter-egg user gspvk on LIB-WEB-01 lands in home and returns
     .slice(state.terminalLines.length)
     .map((l) => l.text)
     .join('\n');
+  const confirmedOut = confirmedWhatisit.nextState.terminalLines
+    .slice(askWhatisit.nextState.terminalLines.length)
+    .map((l) => l.text)
+    .join('\n');
+  assert.ok(
+    confirmedOut.includes(
+      [
+        'matrix',
+        'fsociety (also works in the search bar)',
+        'hello',
+        'iddqd',
+        'redwheelbarrow',
+        'whiterose',
+        'love',
+        'autism',
+        'snow',
+        'lights',
+        '67',
+        'sus',
+        'walter',
+        'hastalavistababy',
+        'princest',
+        '2027',
+        'bakamitai',
+        'zelda',
+        'mrrobot',
+        'ну что, спать?',
+        'записки нет',
+      ].join('\n')
+    )
+  );
   assert.ok(out.includes('/home/gspvk'));
   assert.ok(out.includes('whatisit.txt'));
-  assert.ok(out.includes('matrix\nfsociety\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove'));
   assert.ok(out.includes('wtf.txt'));
   assert.ok(out.includes('Wait... did you really hack me? Well... good job! And Happy New Year! :3'));
   assert.ok(out.includes('music.txt'));
@@ -1095,6 +1181,7 @@ test('passwordless easter-egg user gspvk on LIB-WEB-01 lands in home and returns
   // Easter egg exception: gspvk may still run `sudo apt-get install feelings` without a password
   const feelingsAsGspvk = runCmds(createInitialGameState('admin'), [
     'su gspvk',
+    '8008513377',
     'sudo apt-get install feelings',
   ]);
   assert.equal(feelingsAsGspvk.lastResult.startFeelingsInstall, true);
@@ -1102,6 +1189,7 @@ test('passwordless easter-egg user gspvk on LIB-WEB-01 lands in home and returns
   assert.equal(feelingsAsGspvk.state.activeUser, 'gspvk');
   const otherSudo = runCmds(createInitialGameState('admin'), [
     'su gspvk',
+    '8008513377',
     'sudo apt-get install somethingelse',
   ]);
   assert.equal(otherSudo.lastResult.startFeelingsInstall, undefined);
@@ -1120,8 +1208,8 @@ test('passwordless easter-egg user gspvk on LIB-WEB-01 lands in home and returns
   assert.equal(exited.state.consoleOpen, true);
   assert.equal(exited.lastResult.closeConsole, undefined);
 
-  // su - gspvk also works without a password prompt
-  const dash = runCmds(createInitialGameState('admin'), ['su - gspvk']).state;
+  // su - gspvk also works with the same password
+  const dash = runCmds(createInitialGameState('admin'), ['su - gspvk', '8008513377']).state;
   assert.equal(dash.activeUser, 'gspvk');
   assert.equal(dash.pendingPrompt, null);
 });
@@ -1362,6 +1450,20 @@ test('readme.txt is lowercase with the longer note, and more works like cat', ()
   assert.ok(help.terminalLines.some((l) => l.text.includes('/bin/more')));
 });
 
+test('command history keeps unique commands in order of last use', () => {
+  let state = createInitialGameState('admin');
+  state = runCmds(state, ['pwd', 'whoami', 'pwd', 'hostname', 'whoami', 'pwd']).state;
+  assert.deepEqual(state.commandHistory, ['hostname', 'whoami', 'pwd']);
+
+  state = runCmds(state, ['  pwd  ', 'PWD']).state;
+  assert.deepEqual(state.commandHistory, ['hostname', 'whoami', 'pwd', 'PWD']);
+
+  // `!!` still expands to the newest command and does not duplicate it
+  state = runCmds(state, ['!!']).state;
+  assert.deepEqual(state.commandHistory, ['hostname', 'whoami', 'pwd', 'PWD']);
+  assert.equal(state.commandHistory[state.commandHistory.length - 1], 'PWD');
+});
+
 test('bash !! expansion repeats the last command and works with sudo !!', () => {
   let state = runCmds(createInitialGameState('admin'), ['cat /root/setup.log']).state;
   assert.ok(state.terminalLines.some((l) => l.text.includes('Permission denied')));
@@ -1592,27 +1694,33 @@ test('snow, lights/garland and princest terminal Easter egg commands work', () =
   );
   assert.equal(processTerminalInput(base, 'autism').nextState.ending, null);
 
-  // Soundpad random picker avoids repeating a sound within 30 inputs
-  const soundpadPool = Array.from({ length: 40 }, (_, i) => `sound-${i}.mp3`);
-  let recent: string[] = [];
+  // Soundpad random picker: first full round is a unique shuffle, then fully random
+  const soundpadPool = Array.from({ length: 61 }, (_, i) => `sound-${i}.mp3`);
+  let played: string[] = [];
   let seed = 123456789;
   const rng = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 0x100000000;
   };
-  const history: string[] = [];
-  for (let i = 0; i < 200; i += 1) {
-    const picked = pickSoundpadUrl(soundpadPool, recent, rng);
+  const firstRound: string[] = [];
+  for (let i = 0; i < soundpadPool.length; i += 1) {
+    const picked = pickSoundpadUrl(soundpadPool, played, rng);
     assert.ok(picked);
-    history.push(picked!.url);
-    recent = picked!.recent;
+    assert.equal(played.includes(picked!.url), false, `duplicate in first round at ${i}`);
+    firstRound.push(picked!.url);
+    played = picked!.played;
+    assert.equal(picked!.cycleComplete, i === soundpadPool.length - 1);
   }
-  for (let i = 0; i < history.length; i += 1) {
-    const previousIndex = history.lastIndexOf(history[i], i - 1);
-    if (previousIndex >= 0 && previousIndex < i) {
-      assert.ok(i - previousIndex >= 30, `sound repeated too soon at ${i}`);
-    }
-  }
+  assert.equal(new Set(firstRound).size, soundpadPool.length);
+
+  // After the first round repeats are allowed and the played list stays complete
+  const afterA = pickSoundpadUrl(soundpadPool, played, () => 0);
+  const afterB = pickSoundpadUrl(soundpadPool, played, () => 0);
+  assert.ok(afterA && afterB);
+  assert.equal(afterA!.url, soundpadPool[0]);
+  assert.equal(afterB!.url, soundpadPool[0]);
+  assert.equal(afterA!.played.length, soundpadPool.length);
+  assert.equal(afterA!.cycleComplete, true);
 
   // 67 / sixseven plays a fixed sound and unlocks the 67 achievement
   for (const command of ['67', 'sixseven', 'SIXSEVEN', 'SixSeven']) {
@@ -1628,6 +1736,27 @@ test('snow, lights/garland and princest terminal Easter egg commands work', () =
     ALL_ACHIEVEMENTS.find((a) => a.id === 'ach-67')?.subtitle,
     '67 67 67 69 67 67 67'
   );
+
+  // Fixed soundpad phrase commands (case-insensitive, commas/extra spaces normalized)
+  const fixedSoundpadCases: Array<[string, string]> = [
+    ['уолтер', 'uolter-uberi_QD0Bjz4.mp3'],
+    ['УОЛТЕР', 'uolter-uberi_QD0Bjz4.mp3'],
+    ['walter', 'uolter-uberi_QD0Bjz4.mp3'],
+    ['Walter', 'uolter-uberi_QD0Bjz4.mp3'],
+    ['hasta la vista', 'brave-french-soldier-hasta-la-vista-baby.mp3'],
+    ['Hasta la vista baby', 'brave-french-soldier-hasta-la-vista-baby.mp3'],
+    ['hasta la vista, baby', 'brave-french-soldier-hasta-la-vista-baby.mp3'],
+    ['  HASTA   LA   VISTA,   BABY  ', 'brave-french-soldier-hasta-la-vista-baby.mp3'],
+    ['hastalavistababy', 'brave-french-soldier-hasta-la-vista-baby.mp3'],
+    ['HastaLaVista', 'brave-french-soldier-hasta-la-vista-baby.mp3'],
+    ['sus', 'among-us-role-reveal-sound-effect.mp3'],
+    ['SUS', 'among-us-role-reveal-sound-effect.mp3'],
+    ['  Sus  ', 'among-us-role-reveal-sound-effect.mp3'],
+  ];
+  for (const [command, expected] of fixedSoundpadCases) {
+    const res = processTerminalInput(base, command);
+    assert.equal(res.playSoundpadFile, expected, command);
+  }
 
   // New Year 2027 two-frame ASCII animation command aliases (case-insensitive)
   for (const command of ['2027', 'newyear', 'NEWYEAR', 'new year', 'New   Year']) {

@@ -1,30 +1,44 @@
-/** Number of previous sound picks blocked so the same clip can repeat at most once per 30 inputs. */
-export const SOUNDPAD_REPEAT_WINDOW = 29;
+export interface SoundpadPickResult {
+  url: string;
+  played: string[];
+  cycleComplete: boolean;
+}
 
+/**
+ * First round: play every sound in the folder exactly once in random order.
+ * Once all tracks have been played once, switch to unrestricted random picking.
+ */
 export function pickSoundpadUrl(
   urls: readonly string[],
-  recent: readonly string[],
+  played: readonly string[],
   rng: () => number = Math.random
-): { url: string; recent: string[] } | null {
+): SoundpadPickResult | null {
   if (urls.length === 0) return null;
 
-  const windowSize = Math.min(
-    SOUNDPAD_REPEAT_WINDOW,
-    Math.max(0, urls.length - 1)
-  );
-  if (windowSize === 0) {
-    const idx = Math.min(urls.length - 1, Math.floor(rng() * urls.length));
-    return { url: urls[Math.max(0, idx)], recent: [] };
+  const playedSet = new Set(played);
+  const unplayed = urls.filter((url) => !playedSet.has(url));
+
+  if (unplayed.length > 0) {
+    const idx = Math.max(
+      0,
+      Math.min(unplayed.length - 1, Math.floor(rng() * unplayed.length))
+    );
+    const url = unplayed[idx];
+    const nextPlayed = [...played, url];
+    return {
+      url,
+      played: nextPlayed,
+      cycleComplete: nextPlayed.length >= urls.length,
+    };
   }
 
-  const history = recent.slice(-windowSize);
-  const blocked = new Set(history);
-  const candidates = urls.filter((url) => !blocked.has(url));
-  const pool = candidates.length > 0 ? candidates : urls;
   const idx = Math.max(
     0,
-    Math.min(pool.length - 1, Math.floor(rng() * pool.length))
+    Math.min(urls.length - 1, Math.floor(rng() * urls.length))
   );
-  const url = pool[idx];
-  return { url, recent: [...history, url].slice(-windowSize) };
+  return {
+    url: urls[idx],
+    played: [...played],
+    cycleComplete: true,
+  };
 }

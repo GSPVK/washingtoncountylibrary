@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  BookOpen,
   Pause,
   Play,
   Printer,
@@ -12,13 +11,11 @@ import {
   SkipForward,
 } from 'lucide-react';
 import buildingImg from '../assets/images/library_building_banner_1798272000043.jpg';
-import coverClockworkImg from '../assets/images/book_cover_clockwork_1798272000748.jpg';
-import coverSimulacraImg from '../assets/images/book_cover_simulacra_1798272000116.jpg';
 import videoThumbImg from '../assets/images/video_thumb_quotes_1798272001314.jpg';
 import { optionalAssets } from '../utils/optionalAssets';
 import booksData from '../data/books.json';
 
-const { xmastreeGif, snowmanGif, christmasGif, offerGif } = optionalAssets;
+const { xmastreeGif, snowmanGif, christmasGif, offerGif, ashbiePng } = optionalAssets;
 import {
   CatalogBookRecord,
   DEFAULT_GUESTBOOK_ENTRIES,
@@ -52,7 +49,6 @@ interface LibrarySiteProps {
 const NAV_ITEMS: Array<{ id: LibrarySection; label: string; tabLabel: string }> = [
   { id: 'home', label: 'Home & Notices', tabLabel: 'Home' },
   { id: 'catalog', label: 'Online Catalog', tabLabel: 'Online Catalog' },
-  { id: 'staff-picks', label: 'Staff Picks', tabLabel: 'Staff Picks' },
   { id: 'quotes', label: 'Literary Quotes', tabLabel: 'Literary Quotes' },
   { id: 'news', label: 'News & IT Bulletins', tabLabel: 'News & Bulletins' },
   { id: 'guestbook', label: 'Reader Guestbook', tabLabel: 'Guestbook' },
@@ -77,12 +73,6 @@ const SITE_MAP_ENTRIES: Array<{
     label: 'Online Catalog (OPAC)',
     description:
       'Search the Online Public Access Catalog by title, author, category, or call number and inspect book details.',
-  },
-  {
-    id: 'staff-picks',
-    label: 'Staff Picks',
-    description:
-      'Seasonal reading recommendations and notable passages selected by WCPL librarians and volunteers.',
   },
   {
     id: 'quotes',
@@ -135,6 +125,149 @@ const KONAMI_SEQUENCE = [
 ];
 
 const GUESTBOOK_STORAGE_KEY = 'wcpl_guestbook_entries_v1';
+
+const BOOK_COVER_THEMES: Record<
+  string,
+  { bg: string; accent: string; ink: string }
+> = {
+  'bk-101': { bg: '#1d3557', accent: '#e9c46a', ink: '#f1faee' },
+  'bk-102': { bg: '#3d2c2e', accent: '#d4a373', ink: '#faedcd' },
+  'bk-103': { bg: '#0b3954', accent: '#90e0ef', ink: '#f8fafc' },
+  'bk-104': { bg: '#2d3142', accent: '#ef8354', ink: '#f5f3f4' },
+  'bk-105': { bg: '#22223b', accent: '#c9ada7', ink: '#f2e9e4' },
+  'bk-106': { bg: '#16213e', accent: '#00b4d8', ink: '#e0fbfc' },
+  'bk-107': { bg: '#264653', accent: '#e9c46a', ink: '#f4f1de' },
+  'bk-108': { bg: '#4a4e69', accent: '#c9ada7', ink: '#f2e9e4' },
+};
+
+function BookCoverMotif({ id, accent }: { id: string; accent: string }) {
+  if (id === 'bk-101') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 52 34" className="absolute inset-x-0 top-0 h-[48%] w-full opacity-90">
+        <circle cx="26" cy="17" r="10" fill={accent} />
+        <path d="M4 4l10 26M48 4L38 30" stroke={accent} strokeWidth="2" opacity="0.55" />
+      </svg>
+    );
+  }
+  if (id === 'bk-102') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 52 34" className="absolute inset-x-0 top-0 h-[48%] w-full opacity-90">
+        <rect x="12" y="8" width="28" height="19" fill="none" stroke={accent} strokeWidth="2" />
+        <path d="M12 9l14 11L40 9" fill="none" stroke={accent} strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (id === 'bk-103') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 52 34" className="absolute inset-x-0 top-0 h-[48%] w-full opacity-90">
+        <path d="M2 16c6-8 12 8 18 0s12 8 18 0 12 8 18 0" fill="none" stroke={accent} strokeWidth="2.4" />
+        <path d="M2 24c6-8 12 8 18 0s12 8 18 0 12 8 18 0" fill="none" stroke={accent} strokeWidth="1.4" opacity="0.65" />
+      </svg>
+    );
+  }
+  if (id === 'bk-104') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 52 34" className="absolute inset-x-0 top-0 h-[48%] w-full opacity-90">
+        <rect x="8" y="5" width="36" height="24" fill="none" stroke={accent} strokeWidth="2" />
+        <rect x="17" y="10" width="18" height="14" fill="none" stroke={accent} strokeWidth="1.5" />
+        <rect x="23" y="15" width="6" height="4" fill={accent} />
+      </svg>
+    );
+  }
+  if (id === 'bk-105') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 52 34" className="absolute inset-x-0 top-0 h-[48%] w-full opacity-90">
+        <rect x="11" y="10" width="30" height="18" rx="2" fill="none" stroke={accent} strokeWidth="2" />
+        <path d="M19 10L13 3M33 10l6-7" stroke={accent} strokeWidth="1.8" />
+      </svg>
+    );
+  }
+  if (id === 'bk-106') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 52 34" className="absolute inset-x-0 top-0 h-[48%] w-full opacity-90">
+        <path d="M4 8h44M4 17h44M4 26h44M13 4v26M26 4v26M39 4v26" stroke={accent} strokeWidth="1.2" opacity="0.75" />
+        <circle cx="26" cy="17" r="5" fill={accent} />
+      </svg>
+    );
+  }
+  if (id === 'bk-107') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 52 34" className="absolute inset-x-0 top-0 h-[48%] w-full opacity-90">
+        <path d="M7 29V16a19 19 0 0138 0v13" fill="none" stroke={accent} strokeWidth="2" />
+        <path d="M14 29V17a12 12 0 0124 0v12" fill="none" stroke={accent} strokeWidth="1.6" opacity="0.75" />
+        <path d="M21 29V19a5 5 0 0110 0v10" fill="none" stroke={accent} strokeWidth="1.4" />
+      </svg>
+    );
+  }
+  return (
+    <svg aria-hidden="true" viewBox="0 0 52 34" className="absolute inset-x-0 top-0 h-[48%] w-full opacity-90">
+      <path d="M9 6v23M17 10v19M25 4v25M33 10v19M41 6v23" stroke={accent} strokeWidth="2.2" />
+      <circle cx="25" cy="17" r="5" fill={accent} />
+    </svg>
+  );
+}
+
+function BookCover({
+  book,
+  className = '',
+}: {
+  book: Pick<CatalogBookRecord, 'id' | 'title' | 'author' | 'year' | 'callNumber'>;
+  className?: string;
+}) {
+  const theme = BOOK_COVER_THEMES[book.id] ?? {
+    bg: '#214536',
+    accent: '#c8a951',
+    ink: '#e8dfca',
+  };
+  return (
+    <div
+      role="img"
+      aria-label={`Cover art for ${book.title} by ${book.author}`}
+      title={`${book.title} — ${book.author}`}
+      className={`relative flex shrink-0 flex-col justify-between overflow-hidden border border-[#26364d] p-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] ${className}`}
+      style={{ backgroundColor: theme.bg }}
+    >
+      <BookCoverMotif id={book.id} accent={theme.accent} />
+      <span
+        className="relative z-10 font-terminal text-[6px] font-bold tracking-[0.08em]"
+        style={{ color: theme.accent }}
+      >
+        WCPL · {book.year}
+      </span>
+      <span
+        className="relative z-10 overflow-hidden font-editorial text-[7px] font-bold leading-[1.05]"
+        style={{ color: theme.ink }}
+      >
+        {book.title}
+      </span>
+      <span
+        className="relative z-10 truncate font-terminal text-[5.5px] leading-none"
+        style={{ color: theme.accent }}
+      >
+        {book.author}
+      </span>
+    </div>
+  );
+}
+
+function renderNewsText(text: string, newsId: string): React.ReactNode {
+  if (newsId !== 'news-autism-shelf') return text;
+  const regex = /(promo code ")(autism)(")/gi;
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
+    nodes.push(match[1]);
+    nodes.push(<strong key={`autism-${key++}`}>{match[2]}</strong>);
+    nodes.push(match[3]);
+    lastIndex = match.index + match[0].length;
+  }
+  if (nodes.length === 0) return text;
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  return nodes;
+}
 
 function NewsOfferBadge({
   id,
@@ -209,6 +342,7 @@ export function LibrarySite({
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [selectedBookId, setSelectedBookId] = useState<string>('bk-101');
   const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
+  const [newsArchiveMode, setNewsArchiveMode] = useState(false);
   const [activeQuoteIdx, setActiveQuoteIdx] = useState(0);
   const [isPlayingVideo, setIsPlayingVideo] = useState(false);
   const [quoteElapsedSec, setQuoteElapsedSec] = useState(0);
@@ -248,17 +382,15 @@ export function LibrarySite({
   const books = booksData.books as Array<
     CatalogBookRecord & {
       popular: boolean;
-      staffPick: boolean;
-      staffReviewer?: string;
     }
   >;
   const quotes = booksData.literaryQuotes;
+  const gospedinskyQuotes = booksData.gospedinskyQuotes;
   const news = booksData.news;
-  // Literary Quotes is the canonical source for quote attributions
-  const getBookQuoteSource = (quote: string | undefined, fallback: string) => {
-    if (!quote) return fallback;
-    return quotes.find((q) => q.quote === quote)?.source ?? fallback;
-  };
+  const isArchivedNews = (item: { date: string }) =>
+    item.date.toLowerCase().includes('archived');
+  const activeNews = news.filter((item) => !isArchivedNews(item));
+  const archivedNews = news.filter(isArchivedNews);
   const cs30Reached = hasConnectedToCs30(state);
   const visitorCounter = getDeterministicVisitorCounter(visitorCount, state);
   const weather = getWeatherWidgetData(state);
@@ -449,6 +581,7 @@ export function LibrarySite({
 
   const navigateSection = (section: LibrarySection) => {
     setSelectedNewsId(null);
+    if (section === 'news') setNewsArchiveMode(false);
     if (section === 'guestbook' && !state.easterEggs.visitedGuestbook) {
       onUpdateEasterEggs({ visitedGuestbook: true });
     }
@@ -458,11 +591,7 @@ export function LibrarySite({
     onSelectSection(section);
   };
 
-  const getBookCover = (id: string) => {
-    if (id === 'bk-101') return coverSimulacraImg;
-    if (id === 'bk-105' || id === 'bk-103') return coverClockworkImg;
-    return null;
-  };
+
 
   const getBookStatus = (book: CatalogBookRecord) => {
     if (book.status !== 'Available' && book.status !== 'Checked Out') {
@@ -908,7 +1037,7 @@ export function LibrarySite({
                       Library News &amp; Bulletins
                     </div>
                     <div className="divide-y divide-dotted divide-[#aebfd4] p-2.5">
-                      {news.map((item) => {
+                      {activeNews.map((item) => {
                         const isHoliday = Boolean((item as { isNew?: boolean }).isNew);
                         return (
                           <article
@@ -926,6 +1055,7 @@ export function LibrarySite({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setNewsArchiveMode(false);
                                   setSelectedNewsId(item.id);
                                   onSelectSection('news');
                                 }}
@@ -935,12 +1065,13 @@ export function LibrarySite({
                               </button>
                             </h3>
                             <p className="mt-1 text-[11.5px] leading-relaxed text-[#222f3f]">
-                              {item.body}
+                              {renderNewsText(item.body, item.id)}
                             </p>
                             <div className="mt-1 flex flex-wrap items-center gap-3">
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setNewsArchiveMode(false);
                                   setSelectedNewsId(item.id);
                                   onSelectSection('news');
                                 }}
@@ -961,6 +1092,21 @@ export function LibrarySite({
                           </article>
                         );
                       })}
+                      {archivedNews.length > 0 && (
+                        <div className="pt-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedNewsId(null);
+                              setNewsArchiveMode(true);
+                              onSelectSection('news');
+                            }}
+                            className="wcpl-link text-[11px] font-bold cursor-pointer"
+                          >
+                            View archived
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </section>
 
@@ -976,26 +1122,9 @@ export function LibrarySite({
                       </div>
                       <div className="divide-y divide-dotted divide-[#aebfd4] p-2.5">
                         {books.slice(0, 3).map((book) => {
-                          const cover = getBookCover(book.id);
                           return (
                             <div key={book.id} className="flex gap-2.5 py-2.5 first:pt-0 last:pb-0">
-                              {cover ? (
-                                <img
-                                  src={cover}
-                                  alt={`Cover art for ${book.title}`}
-                                  referrerPolicy="no-referrer"
-                                  className="h-[74px] w-[52px] shrink-0 border border-[#7c92ad] bg-white p-[1px] object-cover"
-                                />
-                              ) : (
-                                <div className="flex h-[74px] w-[52px] shrink-0 flex-col justify-between border border-[#1d3b2f] bg-[#214536] p-1 text-[#e8dfca]">
-                                  <span className="border-b border-[#c8a951]/60 pb-0.5 font-editorial text-[7.5px] font-bold uppercase">
-                                    WCPL
-                                  </span>
-                                  <span className="font-terminal text-[7.5px] text-[#d6c8a8]">
-                                    {book.callNumber}
-                                  </span>
-                                </div>
-                              )}
+                              <BookCover book={book} className="h-[74px] w-[52px]" />
                               <div className="min-w-0 flex-1">
                                 <button
                                   type="button"
@@ -1011,10 +1140,7 @@ export function LibrarySite({
                                   {book.author} ({book.year})
                                 </div>
                                 <p className="mt-0.5 text-[10.5px] italic leading-snug text-[#2e3c4e]">
-                                  &ldquo;{book.quote}&rdquo;{' '}
-                                  <span className="not-italic text-[#4b5e77]">
-                                    — {getBookQuoteSource(book.quote, book.author)}
-                                  </span>
+                                  &ldquo;{book.quote}&rdquo;
                                 </p>
                               </div>
                             </div>
@@ -1287,14 +1413,7 @@ export function LibrarySite({
                         className="wcpl-panel-box bg-[#f4f7fc] p-3"
                       >
                         <div className="flex flex-col sm:flex-row gap-3.5">
-                          {getBookCover(selectedBook.id) && (
-                            <img
-                              src={getBookCover(selectedBook.id)!}
-                              alt={`Cover for ${selectedBook.title}`}
-                              referrerPolicy="no-referrer"
-                              className="h-28 w-20 shrink-0 border border-[#7c92ad] bg-white p-[1px] object-cover"
-                            />
-                          )}
+                          <BookCover book={selectedBook} className="h-28 w-20" />
                           <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <h3 className="font-editorial text-[15px] font-bold text-[#000066]">
@@ -1362,10 +1481,7 @@ export function LibrarySite({
                             </p>
                             {selectedBook.quote && (
                               <blockquote className="mt-1.5 border border-dotted border-[#8da2ba] bg-white px-2.5 py-1.5 text-[11.5px] italic text-[#1e293b]">
-                                &ldquo;{selectedBook.quote}&rdquo;{' '}
-                                <span className="not-italic text-[#4b5e77]">
-                                  — {getBookQuoteSource(selectedBook.quote, selectedBook.author)}
-                                </span>
+                                &ldquo;{selectedBook.quote}&rdquo;
                               </blockquote>
                             )}
                             {(selectedBook.readerNote ||
@@ -1406,61 +1522,6 @@ export function LibrarySite({
                     )}
                   </>
                 )}
-              </section>
-            )}
-
-            {state.librarySection === 'staff-picks' && (
-              <section className="space-y-3.5">
-                <div className="border-b-2 border-[#cc9900] pb-2">
-                  <h2 className="font-editorial text-base font-bold text-[#000066]">
-                    Staff Picks — Seasonal Recommendations
-                  </h2>
-                  <p className="text-[11px] text-[#4b5e77]">
-                    Hand-selected titles and notable passages recommended by Washington County librarians and volunteers.
-                  </p>
-                </div>
-
-                <div className="space-y-2.5">
-                  {books
-                    .filter((b) => b.staffPick)
-                    .map((book) => {
-                      const cover = getBookCover(book.id);
-                      return (
-                        <article
-                          key={book.id}
-                          className="wcpl-panel-box flex flex-col sm:flex-row gap-3 bg-[#fcfdff] p-2.5"
-                        >
-                          {cover ? (
-                            <img
-                              src={cover}
-                              alt={`Cover of ${book.title}`}
-                              referrerPolicy="no-referrer"
-                              className="h-24 w-18 shrink-0 border border-[#7c92ad] bg-white p-[1px] object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-24 w-18 shrink-0 items-center justify-center border border-[#8da2ba] bg-[#eef3f9] text-[#163d78]">
-                              <BookOpen className="h-5 w-5" aria-hidden="true" />
-                            </div>
-                          )}
-                          <div className="space-y-1">
-                            <h3 className="font-editorial text-[13.5px] font-bold text-[#000066]">
-                              {book.title} ({book.year})
-                            </h3>
-                            <div className="text-[11px] text-[#4b5e77]">
-                              By {book.author} · Recommended by <span className="font-bold text-[#1e3a63]">{book.staffReviewer}</span>
-                            </div>
-                            <p className="text-[11.5px] text-[#222f3f]">{book.description}</p>
-                            <p className="border-t border-dotted border-[#b8c8db] pt-1 text-[11px] italic text-[#1f3452]">
-                              Excerpt: &ldquo;{book.quote}&rdquo;{' '}
-                              <span className="not-italic text-[#4b5e77]">
-                                — {getBookQuoteSource(book.quote, book.author)}
-                              </span>
-                            </p>
-                          </div>
-                        </article>
-                      );
-                    })}
-                </div>
               </section>
             )}
 
@@ -1593,6 +1654,29 @@ export function LibrarySite({
                     })}
                   </ol>
                 </div>
+
+                {/* Additional Ray Gospedinsky quotes: static archival block, not part of the video playlist */}
+                <div className="wcpl-panel-box">
+                  <div className="wcpl-panel-header px-2.5 py-1 text-[11.5px] font-bold text-white">
+                    Additional Archival Quotes — Ray Gospedinsky
+                  </div>
+                  <ol className="m-0 list-none divide-y divide-dotted divide-[#bac9dc] p-0">
+                    {gospedinskyQuotes.map((item) => (
+                      <li
+                        key={item.rank}
+                        className="px-2.5 py-1.5 text-[11.5px] flex items-start gap-2"
+                      >
+                        <span className="font-terminal text-[#4b5e77] tabular-nums shrink-0">
+                          {item.rank}.
+                        </span>
+                        <span>
+                          &ldquo;{item.quote}&rdquo; —{' '}
+                          <span className="text-[#4b5e77]">{item.source}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
               </section>
             )}
 
@@ -1602,7 +1686,8 @@ export function LibrarySite({
                   (() => {
                     const article = news.find((n) => n.id === selectedNewsId) ?? news[0];
                     const isHoliday = Boolean((article as { isNew?: boolean }).isNew);
-                    const otherNews = news.filter((n) => n.id !== article.id);
+                    const sourceNews = newsArchiveMode ? archivedNews : activeNews;
+                    const otherNews = sourceNews.filter((n) => n.id !== article.id);
                     return (
                       <div className="space-y-3.5">
                         <div className="border-b-2 border-[#cc9900] pb-1.5 flex items-center justify-between gap-2">
@@ -1612,7 +1697,9 @@ export function LibrarySite({
                             className="wcpl-link inline-flex items-center gap-1 text-[11.5px] font-bold cursor-pointer"
                           >
                             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                            Back to News &amp; IT Bulletins
+                            {newsArchiveMode
+                              ? 'Back to Archived News'
+                              : 'Back to News & IT Bulletins'}
                           </button>
                           <span className="text-[10.5px] text-[#4b5e77] tabular-nums">
                             Bulletin ID: {article.id.toUpperCase()}
@@ -1634,11 +1721,25 @@ export function LibrarySite({
                           <h2 className="font-editorial text-lg font-bold text-[#000066]">
                             {article.title}
                           </h2>
+                          {article.id === 'news-autism-shelf' && ashbiePng && (
+                            <figure className="m-0 flex justify-center">
+                              <img
+                                src={ashbiePng}
+                                alt="Ashbie"
+                                className="max-h-[300px] w-auto max-w-full border border-[#a9bad0] bg-white p-1 object-contain"
+                              />
+                            </figure>
+                          )}
                           <div className="space-y-2.5 border-t border-dotted border-[#a9bad0] pt-2.5 text-[12px] leading-relaxed text-[#1a2432]">
                             {(article.paragraphs ?? [article.body]).map((para, idx) => (
-                              <p key={idx}>{para}</p>
+                              <p key={idx}>{renderNewsText(para, article.id)}</p>
                             ))}
                           </div>
+                          {(article as { footnote?: string }).footnote && (
+                            <p className="border-t border-dotted border-[#a9bad0] pt-2 text-[10.5px] italic leading-snug text-[#4b5e77]">
+                              {(article as { footnote?: string }).footnote}
+                            </p>
+                          )}
                           {article.id === 'news-car-quiz' && (
                             <div className="pt-1">
                               <button
@@ -1684,14 +1785,31 @@ export function LibrarySite({
                   <>
                     <div className="border-b-2 border-[#cc9900] pb-2">
                       <h2 className="font-editorial text-base font-bold text-[#000066]">
-                        Library News &amp; IT Infrastructure Bulletins
+                        {newsArchiveMode
+                          ? 'Archived News & IT Bulletins'
+                          : 'Library News & IT Infrastructure Bulletins'}
                       </h2>
                       <p className="text-[11px] text-[#4b5e77]">
-                        Select any bulletin headline to open the full announcement page.
+                        {newsArchiveMode
+                          ? 'Past library and municipal hosting bulletins kept for reference.'
+                          : 'Select any bulletin headline to open the full announcement page.'}
                       </p>
                     </div>
+                    {newsArchiveMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedNewsId(null);
+                          setNewsArchiveMode(false);
+                        }}
+                        className="wcpl-link inline-flex items-center gap-1 text-[11.5px] font-bold cursor-pointer"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                        Back to Current News
+                      </button>
+                    )}
                     <div className="space-y-2.5">
-                      {news.map((item) => {
+                      {(newsArchiveMode ? archivedNews : activeNews).map((item) => {
                         const isHoliday = Boolean((item as { isNew?: boolean }).isNew);
                         return (
                           <article
@@ -1717,7 +1835,7 @@ export function LibrarySite({
                               </button>
                             </h3>
                             <p className="mt-1 text-[11.5px] leading-relaxed text-[#222f3f]">
-                              {item.summary}
+                              {renderNewsText(item.summary, item.id)}
                             </p>
                             <div className="mt-1.5 flex flex-wrap items-center gap-2">
                               <button
@@ -1741,6 +1859,20 @@ export function LibrarySite({
                         );
                       })}
                     </div>
+                    {!newsArchiveMode && archivedNews.length > 0 && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedNewsId(null);
+                            setNewsArchiveMode(true);
+                          }}
+                          className="wcpl-button px-3 py-1 text-[11px] font-bold cursor-pointer"
+                        >
+                          View archived
+                        </button>
+                      </div>
+                    )}
                   </>
                 )}
               </section>

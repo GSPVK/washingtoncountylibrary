@@ -9,7 +9,7 @@ import { TerminalWindow } from './components/TerminalWindow';
 import { VisualEffectsLayer } from './components/VisualEffectsLayer';
 import storyData from './data/story.json';
 import { getSoundpadUrl, optionalAssets } from './utils/optionalAssets';
-import { pickSoundpadUrl, SOUNDPAD_REPEAT_WINDOW } from './utils/soundpad';
+import { pickSoundpadUrl } from './utils/soundpad';
 
 const robotThemeUrl = optionalAssets.robotThemeUrl;
 import {
@@ -126,7 +126,7 @@ export default function App() {
   const [musicElapsed, setMusicElapsed] = useState(0);
   const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const soundpadAudioRef = useRef<HTMLAudioElement | null>(null);
-  const soundpadRecentRef = useRef<string[]>([]);
+  const soundpadPlayedRef = useRef<string[]>([]);
   const musicFadeIntervalRef = useRef<number | null>(null);
   const [achievementArchive, setAchievementArchive] = useState<AchievementArchive>(() =>
     loadAchievementArchive()
@@ -230,19 +230,15 @@ export default function App() {
   const playRandomSoundpad = () => {
     const urls = optionalAssets.soundpadUrls;
     if (!urls || urls.length === 0) return;
-    const picked = pickSoundpadUrl(urls, soundpadRecentRef.current);
+    const picked = pickSoundpadUrl(urls, soundpadPlayedRef.current);
     if (!picked) return;
-    soundpadRecentRef.current = picked.recent;
+    soundpadPlayedRef.current = picked.played;
     playSoundpadUrl(picked.url);
   };
 
   const playSoundpadFile = (filename: string) => {
     const url = getSoundpadUrl(filename);
     if (!url) return;
-    soundpadRecentRef.current = [
-      ...soundpadRecentRef.current,
-      url,
-    ].slice(-SOUNDPAD_REPEAT_WINDOW);
     playSoundpadUrl(url);
   };
 
@@ -762,7 +758,7 @@ export default function App() {
   const handleResetGame = () => {
     stopRobotTheme();
     stopSoundpad();
-    soundpadRecentRef.current = [];
+    soundpadPlayedRef.current = [];
     setPreviewEnding(null);
     setPreviewToastId(null);
     clearTransitionTimers();

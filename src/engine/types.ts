@@ -148,7 +148,7 @@ export interface TerminalLine {
 }
 
 export interface PendingPrompt {
-  type: 'ssh-password' | 'sudo-password' | 'su-password';
+  type: 'ssh-password' | 'sudo-password' | 'su-password' | 'whatisit-confirm';
   targetUser: string;
   targetHost?: string;
   pendingCommand?: string;
@@ -167,7 +167,6 @@ export interface CanonicalProgress {
 export type LibrarySection =
   | 'home'
   | 'catalog'
-  | 'staff-picks'
   | 'quotes'
   | 'news'
   | 'guestbook'

@@ -80,6 +80,16 @@ import {
 } from './vfs';
 
 // Bonus / Easter-egg commands are case-insensitive; preview cheats stay case-sensitive.
+const FIXED_SOUNDPAD_PHRASE_FILES: Record<string, string> = {
+  'уолтер': 'uolter-uberi_QD0Bjz4.mp3',
+  'walter': 'uolter-uberi_QD0Bjz4.mp3',
+  'hasta la vista': 'brave-french-soldier-hasta-la-vista-baby.mp3',
+  'hasta la vista baby': 'brave-french-soldier-hasta-la-vista-baby.mp3',
+  hastalavistababy: 'brave-french-soldier-hasta-la-vista-baby.mp3',
+  hastalavista: 'brave-french-soldier-hasta-la-vista-baby.mp3',
+  sus: 'among-us-role-reveal-sound-effect.mp3',
+};
+
 const BONUS_COMMAND_NAMES = new Set([
   'matrix',
   'fsociety',
@@ -313,7 +323,8 @@ export const FEELINGS_INSTALL_OUTPUT: FeelingsInstallLine[] = [
 function executeParsedCommand(
   state: GameState,
   rawCommand: string,
-  bypassSudoCheck = false
+  bypassSudoCheck = false,
+  skipWhatisitConfirm = false
 ): CommandResult {
   const parsed = parseCommand(rawCommand);
   if (!parsed) {
@@ -354,6 +365,16 @@ function executeParsedCommand(
         ...nextState,
         terminalLines: [...nextState.terminalLines, ...outputLines],
       },
+    };
+  }
+  const fixedSoundpadFile = FIXED_SOUNDPAD_PHRASE_FILES[normalizedPhrase];
+  if (fixedSoundpadFile) {
+    return {
+      nextState: {
+        ...nextState,
+        terminalLines: [...nextState.terminalLines, ...outputLines],
+      },
+      playSoundpadFile: fixedSoundpadFile,
     };
   }
   if (normalizedPhrase === 'записки нет') {
@@ -442,6 +463,56 @@ function executeParsedCommand(
   }
 
   const effectiveHome = server.users[effectiveUser]?.homeDir ?? userHome;
+
+  // Linux-style confirmation before opening gspvk's secret command list.
+  const WHATISIT_PATH = '/home/gspvk/whatisit.txt';
+  const WHATISIT_READ_COMMANDS = new Set([
+    'cat',
+    'head',
+    'tail',
+    'less',
+    'more',
+    'nano',
+    'grep',
+  ]);
+  if (
+    !skipWhatisitConfirm &&
+    nextState.activeServer === 'LIB-WEB-01' &&
+    WHATISIT_READ_COMMANDS.has(parsed.command)
+  ) {
+    const nonFlagArgs = parsed.args.filter((arg) => !arg.startsWith('-'));
+    const candidateArgs =
+      parsed.command === 'grep' ? nonFlagArgs.slice(1) : nonFlagArgs;
+    const targetsWhatisit = candidateArgs.some((arg) => {
+      const abs = normalizePath(cwd, arg, effectiveHome);
+      if (abs !== WHATISIT_PATH) return false;
+      const lookup = getNodeWithTraversal(
+        root,
+        abs,
+        effectiveUser,
+        nextState.canonical.bonusUnlocked
+      );
+      return Boolean(lookup.node);
+    });
+    if (targetsWhatisit) {
+      pushOut(
+        'whatisit.txt contains secret terminal commands. Try guessing them yourself first.',
+        'system'
+      );
+      return {
+        nextState: {
+          ...nextState,
+          terminalLines: [...nextState.terminalLines, ...outputLines],
+          pendingPrompt: {
+            type: 'whatisit-confirm',
+            targetUser: nextState.activeUser,
+            pendingCommand: rawCommand,
+            promptLabel: 'Open whatisit.txt? [y/n]',
+          },
+        },
+      };
+    }
+  }
 
   switch (parsed.command) {
     case 'help': {
@@ -1929,6 +2000,28 @@ function executeParsedCommand(
       };
     }
 
+    case 'SSHTOCS30': {
+      const targetServer = getServerConfig('BKUW300PS345672');
+      const targetUser = 'e_maint';
+      const motdLines = targetServer.motd.map((t) => mkLine('system', t));
+      const next: GameState = {
+        ...recordClue(nextState, 'ecorp-ssh-connected'),
+        activeServer: 'BKUW300PS345672',
+        activeUser: targetUser,
+        cwdByServer: {
+          ...nextState.cwdByServer,
+          BKUW300PS345672:
+            targetServer.users[targetUser]?.homeDir ?? '/home/e_maint',
+        },
+        transitionPhase: 'dimming',
+        terminalLines: [...nextState.terminalLines, ...outputLines, ...motdLines],
+      };
+      return {
+        nextState: next,
+        startEcorpTransition: true,
+      };
+    }
+
     default: {
       pushOut(`-bash: ${parsed.command}: command not found`, 'error');
       break;
@@ -2055,15 +2148,50 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
   if (state.pendingPrompt) {
     const prompt = state.pendingPrompt;
     const promptParts = getPromptParts(state);
-    const maskedLine = mkLine('command', `${prompt.promptLabel} ********`, {
+    const isConfirmPrompt = prompt.type === 'whatisit-confirm';
+    const shownAnswer = isConfirmPrompt ? rawInput.trim() : '********';
+    const maskedLine = mkLine('command', `${prompt.promptLabel} ${shownAnswer}`, {
       prompt: promptParts,
-      commandText: '********',
+      commandText: shownAnswer,
     });
     const clearedState: GameState = {
       ...state,
       pendingPrompt: null,
       terminalLines: [...state.terminalLines, maskedLine],
     };
+
+    if (prompt.type === 'whatisit-confirm') {
+      const answer = rawInput.trim().toLowerCase();
+      if (answer === 'y' || answer === 'yes') {
+        return executeParsedCommand(
+          clearedState,
+          prompt.pendingCommand ?? '',
+          false,
+          true
+        );
+      }
+      if (answer === 'n' || answer === 'no') {
+        return {
+          nextState: {
+            ...clearedState,
+            terminalLines: [
+              ...clearedState.terminalLines,
+              mkLine('system', 'Cancelled.'),
+            ],
+          },
+        };
+      }
+      return {
+        nextState: {
+          ...clearedState,
+          pendingPrompt: prompt,
+          terminalLines: [
+            ...clearedState.terminalLines,
+            mkLine('error', 'Please answer y or n.'),
+          ],
+        },
+      };
+    }
 
     if (prompt.type === 'ssh-password') {
       const auth = verifySshCredentials(
@@ -2146,16 +2274,18 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
         };
       }
       const targetHome = userObj.homeDir ?? `/home/${prompt.targetUser}`;
-      return {
-        nextState: {
-          ...clearedState,
-          activeUser: prompt.targetUser,
-          cwdByServer: {
-            ...clearedState.cwdByServer,
-            [clearedState.activeServer]: targetHome,
-          },
+      let nextState: GameState = {
+        ...clearedState,
+        activeUser: prompt.targetUser,
+        cwdByServer: {
+          ...clearedState.cwdByServer,
+          [clearedState.activeServer]: targetHome,
         },
       };
+      if (prompt.targetUser === 'gspvk') {
+        nextState = unlockAchievement(nextState, 'ach-root-gspvk');
+      }
+      return { nextState };
     }
   }
 
@@ -2183,7 +2313,9 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
   const withHistory: GameState = {
     ...state,
     commandHistory:
-      trimmed.length > 0 ? [...state.commandHistory, trimmed] : state.commandHistory,
+      trimmed.length > 0
+        ? [...state.commandHistory.filter((cmd) => cmd !== trimmed), trimmed]
+        : state.commandHistory,
     terminalLines: [...state.terminalLines, cmdLine],
   };
 

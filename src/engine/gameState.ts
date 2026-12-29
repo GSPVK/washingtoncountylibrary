@@ -32,6 +32,10 @@ const CURRENT_README_CONTENT =
   '------------------------------------\n\n   LEAVE ME HERE\n\n------------------------------------\n';
 
 const LEGACY_GSPVK_NOTE_MARKER = "gspvk's quiet corner of LIB-WEB-01.";
+const LEGACY_GSPVK_WHATISIT_CONTENT =
+  'matrix\nfsociety\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\n';
+const LEGACY_GSPVK_WHATISIT_CONTENT_V2 =
+  'matrix\nfsociety (also works in the search bar)\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\nautism\nsnow\nlights\n';
 
 /** Renames legacy README.TXT nodes to readme.txt (and upgrades the default note text) recursively. */
 export function migrateReadmeNodes(node: VfsNode): void {
@@ -269,6 +273,21 @@ export function markVncConsoleOpened(state: GameState, now: number = Date.now())
   return { ...state, runStartedAt: now };
 }
 
+function dedupeCommandHistory(history: unknown): string[] {
+  if (!Array.isArray(history)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const entry = history[i];
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.unshift(trimmed);
+  }
+  return result;
+}
+
 export function loadGameState(
   initialRoute: 'library' | 'admin' = 'library'
 ): GameState {
@@ -379,11 +398,15 @@ export function loadGameState(
       delete gspvkHome.children['welcome.txt'];
     }
 
-    // Upgrade older default music.txt / videos.txt versions (unnumbered or without the banner)
+    // Upgrade older default gspvk list files (whatisit.txt, music.txt, videos.txt)
     // to the current default content; player-edited files are left untouched.
     const defaultGspvk = fallback.filesystems['LIB-WEB-01'].children?.home?.children?.gspvk;
     if (gspvkHome?.children && defaultGspvk?.children) {
       const legacyLists: Array<[string, string[]]> = [
+        [
+          'whatisit.txt',
+          [LEGACY_GSPVK_WHATISIT_CONTENT, LEGACY_GSPVK_WHATISIT_CONTENT_V2],
+        ],
         [
           'music.txt',
           [
@@ -435,6 +458,7 @@ export function loadGameState(
             : null,
       filesystems: loadedFilesystems,
       services: loadedServices,
+      commandHistory: dedupeCommandHistory(parsed.commandHistory),
       cwdByServer: {
         ...fallback.cwdByServer,
         ...(parsed.cwdByServer ?? {}),

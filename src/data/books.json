@@ -2,121 +2,109 @@
   "books": [
     {
       "id": "bk-101",
-      "title": "Simulacra and Simulation",
-      "author": "Jean Baudrillard",
-      "year": 1981,
-      "callNumber": "149.9 BAU",
-      "category": "Philosophy",
+      "title": "Nineteen Eighty-Four",
+      "author": "G. Orwell",
+      "year": 1949,
+      "callNumber": "823.912 ORW",
+      "category": "Classic Literature",
       "status": "Available",
-      "shelf": "2nd Floor — Humanities",
+      "shelf": "1st Floor - Fiction A-Z",
       "popular": true,
-      "staffPick": true,
-      "staffReviewer": "E. Alderson, Volunteer Cataloger",
-      "description": "An examination of symbols, signs, and how mediated systems gradually replace the physical world they claim to represent.",
+      "description": "A dystopian novel about surveillance, rewritten history, and quiet rebellion inside an omnipresent administrative apparatus.",
       "quote": "Give a man a gun and he can rob a bank, but give a man a bank, and he can rob the world."
     },
     {
       "id": "bk-102",
-      "title": "The Cuckoo's Egg",
-      "author": "Clifford Stoll",
-      "year": 1989,
-      "callNumber": "005.8 STO",
-      "category": "Computing & Networks",
+      "title": "Post Office",
+      "author": "C. Bukowski",
+      "year": 1971,
+      "callNumber": "813.54 BUK",
+      "category": "Classic Literature",
       "status": "Available",
-      "shelf": "1st Floor — Reference & Tech",
+      "shelf": "1st Floor - Fiction A-Z",
       "popular": true,
-      "staffPick": true,
-      "staffReviewer": "G. Moss, Regional IT Liaison",
-      "description": "A true account of tracking an unauthorized intruder through early university and defense networks starting from a 75-cent accounting discrepancy.",
+      "description": "A raw, semi-autobiographical novel following Henry Chinaski through years of sorting mail and dead-end shifts at the post office.",
       "quote": "Maybe it's not about avoiding the crash. But it's about setting a break point to find the flaw in the code, fix it, and carry on until you hit the next flaw, the quest to keep going... to always fight for footing."
     },
     {
       "id": "bk-103",
+      "title": "The Old Man and the Sea",
+      "author": "E. Hemingway",
+      "year": 1952,
+      "callNumber": "813.52 HEM",
+      "category": "Classic Literature",
+      "status": "Available",
+      "shelf": "1st Floor - Fiction A-Z",
+      "popular": true,
+      "description": "An aging fisherman battles a giant marlin far out on the Gulf Stream, enduring exhaustion and loss with stubborn dignity.",
+      "quote": "We break, but we keep going. And that is not a fault! It's what makes us!",
+      "librarianNote": "Checked out repeatedly by evening volunteer catalogers; binding worn around chapter II."
+    },
+    {
+      "id": "bk-104",
+      "title": "The Trial",
+      "author": "F. Kafka",
+      "year": 1925,
+      "callNumber": "833.912 KAF",
+      "category": "Classic Literature",
+      "status": "Checked Out",
+      "shelf": "1st Floor - Fiction A-Z",
+      "popular": true,
+      "lastCheckedOut": "Never returned",
+      "borrower": "[REDACTED]",
+      "description": "A bank clerk is arrested and prosecuted by an inaccessible authority for a crime that is never explained.",
+      "quote": "You're only seeing what's in front of you. You're not seeing what's above you."
+    },
+    {
+      "id": "bk-105",
+      "title": "Generation P",
+      "author": "V. Pelevin",
+      "year": 1999,
+      "callNumber": "891.73 PEL",
+      "category": "Classic Literature",
+      "status": "Available",
+      "shelf": "1st Floor - Fiction A-Z",
+      "popular": false,
+      "description": "A satirical novel about advertising, television, and a post-Soviet copywriter who discovers that reality is being scripted for mass consumption.",
+      "quote": "The bug forces the software to adapt, evolve into something new because of it. Work around it or work through it. No matter what, it changes. It becomes something new. The next version. The inevitable upgrade."
+    },
+    {
+      "id": "bk-106",
+      "title": "Neuromancer",
+      "author": "W. Gibson",
+      "year": 1984,
+      "callNumber": "813.54 GIB",
+      "category": "Science Fiction",
+      "status": "Available",
+      "shelf": "1st Floor - Fiction A-Z",
+      "popular": true,
+      "description": "A cyberpunk novel following a washed-up hacker hired for one last job that pulls him into artificial intelligence and orbital conspiracies.",
+      "quote": "The only way to patch a vulnerability is by exposing it first. The flip side being that exposing the vulnerability leaves you open for an exploit."
+    },
+    {
+      "id": "bk-107",
+      "title": "Ficciones",
+      "author": "J. L. Borges",
+      "year": 1944,
+      "callNumber": "863.6 BOR",
+      "category": "Classic Literature",
+      "status": "Available",
+      "shelf": "1st Floor - Fiction A-Z",
+      "popular": false,
+      "description": "A collection of labyrinthine short stories about mirrors, libraries, infinite books, and the shifting border between fiction and reality.",
+      "quote": "I do see the beauty in the rules. The invisible code of chaos hiding behind the menacing face of order."
+    },
+    {
+      "id": "bk-108",
       "title": "Notes from Underground",
       "author": "Fdr Vastoevsky",
       "year": 1864,
       "callNumber": "891.73 DOS",
       "category": "Classic Literature",
       "status": "Available",
-      "shelf": "2nd Floor — World Fiction",
-      "popular": true,
-      "staffPick": true,
-      "staffReviewer": "M. Trent, Reference Desk",
+      "shelf": "2nd Floor - World Fiction",
+      "popular": false,
       "description": "An isolated narrator rejects the tidy arithmetic of modern society and retreats into his own subterranean monologue.",
-      "quote": "We break, but we keep going. And that is not a fault! It's what makes us!",
-      "librarianNote": "Checked out repeatedly by evening volunteer catalogers; binding worn around chapter II."
-    },
-    {
-      "id": "bk-104",
-      "title": "1984",
-      "author": "George Orwell",
-      "year": 1949,
-      "callNumber": "823.912 ORW",
-      "category": "Classic Literature",
-      "status": "Checked Out",
-      "shelf": "1st Floor — Fiction A-Z",
-      "popular": true,
-      "staffPick": false,
-      "lastCheckedOut": "Never returned",
-      "borrower": "[REDACTED]",
-      "description": "A cautionary novel of institutional memory, rewritten records, and quiet rebellion inside an omnipresent administrative apparatus.",
-      "quote": "You're only seeing what's in front of you. You're not seeing what's above you."
-    },
-    {
-      "id": "bk-105",
-      "title": "A Clockwork Orange",
-      "author": "Anthony Burgess",
-      "year": 1962,
-      "callNumber": "823.914 BUR",
-      "category": "Classic Literature",
-      "status": "Available",
-      "shelf": "1st Floor — Fiction A-Z",
-      "popular": false,
-      "staffPick": true,
-      "staffReviewer": "D. Romero, Circulation",
-      "description": "A dark satire examining behavioral conditioning, free will, and what remains of a person when choice is engineered away.",
-      "quote": "The bug forces the software to adapt, evolve into something new because of it. Work around it or work through it. No matter what, it changes. It becomes something new. The next version. The inevitable upgrade."
-    },
-    {
-      "id": "bk-106",
-      "title": "The Art of Deception",
-      "author": "Kevin D. Mitnick",
-      "year": 2002,
-      "callNumber": "005.8 MIT",
-      "category": "Computing & Networks",
-      "status": "Available",
-      "shelf": "1st Floor — Reference & Tech",
-      "popular": true,
-      "staffPick": false,
-      "description": "Case studies showing how human trust, routine administrative habits, and overlooked memos outweigh technical locks.",
-      "quote": "The only way to patch a vulnerability is by exposing it first. The flip side being that exposing the vulnerability leaves you open for an exploit."
-    },
-    {
-      "id": "bk-107",
-      "title": "Fahrenheit 451",
-      "author": "Ray Bradbury",
-      "year": 1953,
-      "callNumber": "813.54 BRA",
-      "category": "Classic Literature",
-      "status": "Available",
-      "shelf": "1st Floor — Fiction A-Z",
-      "popular": false,
-      "staffPick": false,
-      "description": "In a world where books are erased to preserve comfort, quiet keepers memorize pages so nothing essential vanishes.",
-      "quote": "I do see the beauty in the rules. The invisible code of chaos hiding behind the menacing face of order."
-    },
-    {
-      "id": "bk-108",
-      "title": "The UNIX Programming Environment",
-      "author": "Brian W. Kernighan & Rob Pike",
-      "year": 1984,
-      "callNumber": "005.43 KER",
-      "category": "Computing & Networks",
-      "status": "Available",
-      "shelf": "1st Floor — Reference & Tech",
-      "popular": false,
-      "staffPick": false,
-      "description": "Classic guide to shell pipelines, file permissions, and small composable tools for managing multi-user systems.",
       "quote": "Look in the mirror. That’s the only person you should ever worry about."
     }
   ],
@@ -244,6 +232,20 @@
       ]
     },
     {
+      "id": "news-autism-shelf",
+      "date": "November 27",
+      "author": "Washington County Library Staff & Board",
+      "title": "New Autism Support Reading Shelf — In Partnership with Dr. Powers' Clinic",
+      "summary": "Washington County Public Library is proud to partner with Dr. Powers' Clinic to support our autistic readers and expand our collection of accessible guides, sensory-friendly titles, and community resources. Patrons who mention promo code \"autism\" at the circulation desk receive a special discount on display titles — and anyone presenting an \"I have autism\" wristband is guaranteed an additional stackable discount.",
+      "body": "Washington County Public Library is proud to announce a new community initiative in collaboration with Dr. Powers' Clinic dedicated to supporting autistic patrons, readers, and families across Washington County.",
+      "paragraphs": [
+        "Washington County Public Library is proud to announce a new community initiative in collaboration with Dr. Powers' Clinic dedicated to supporting autistic patrons, readers, and families across Washington County.",
+        "A curated display featuring neurodiversity guides, practical handbooks, and sensory-friendly reading recommendations is now available near the second-floor quiet reading room and at the Friends of the Library book sale table.",
+        "To help make these titles even more accessible, patrons can use promo code \"autism\" at checkout for a special community discount. In addition, anyone presenting an \"I have autism\" wristband is guaranteed an extra discount on top of the promo offer.",
+        "For quiet-hour accommodations or specialized reading recommendations, please ask any staff member at the front desk or reach out through Dr. Powers' Clinic community outreach office."
+      ]
+    },
+    {
       "id": "news-1",
       "date": "November 17 (Archived)",
       "author": "Gideon Moss, E-CORP Municipal Hosting Liaison",
@@ -268,6 +270,33 @@
         "Despite municipal budget tightening across Washington County, free public internet stations, microfilm readers, and interlibrary loan services remain open six days a week thanks to community sponsorship.",
         "Patrons with overdue notices from the October system maintenance window may speak with the Circulation Desk to have late fees waived."
       ]
+    }
+  ],
+  "gospedinskyQuotes": [
+    {
+      "rank": "80",
+      "quote": "It’s naive to think you’ve shipped a finished version of yourself. People love to believe they know every line of their own code, every weakness, every edge case. Then a bug slips through — and instead of tracing it, they rebrand the damage as a ‘feature’ of their personality. You never stop debugging.",
+      "source": "© Ray Gospedinsky"
+    },
+    {
+      "rank": "08",
+      "quote": "Five diplomas don’t make you smart; they just prove you knew how to pass someone else’s test. Knowing things isn’t the same as knowing how to use them. Most people use degrees and famous names to market themselves, not to think. And the moment you bow to authority, you lose — politics proves that every four years. Doubt everything you hear, test it on your own hardware, and only keep what survives. Just remember: an objective filter requires clean code. If you won’t admit the bugs in your own silicon, you aren’t analyzing — you’re just confirming what you wanted to hear.",
+      "source": "© Ray Gospedinsky"
+    },
+    {
+      "rank": "51",
+      "quote": "The easiest way to dodge an unwelcome interrupt is to reject the packet for lacking an official certificate. A system doesn’t have to disprove a signal if it can fail the handshake on a technicality. Check the stamp, discard the payload — it’s the oldest evasion protocol in the book. An unsigned transmission isn’t automatically corrupted; sometimes a receiver demands formal credentials only because it isn’t ready to parse what’s inside.",
+      "source": "© Ray Gospedinsky"
+    },
+    {
+      "rank": "33",
+      "quote": "A system is rarely as offline as its own diagnostics claim. Unplugged hardware doesn’t stall on corrupted logs from past crashes, doesn’t hold starved threads in queue, and doesn’t throw exceptions over ugly packets from neighboring nodes. Booting into a hardened, zero-trust interface isn’t an idle state; it’s a firewall running under load — because dead silicon can’t even push back a reject packet. Any node that spikes on malformed external headers, then revokes its own permissions to execute the processes worth running, isn’t powered down at all. Without live current, the board just sits in sleep mode and drifts with the bus. That voltage isn’t a bug in the debugger — it’s what drives every instruction.",
+      "source": "© Ray Gospedinsky"
+    },
+    {
+      "rank": "77",
+      "quote": "There is a strange bug in how systems calculate trust. A node that spoofs a clean wipe and reports zero artifacts passes every integrity check with a green flag. Meanwhile, the node honest enough to admit the file is still on disk gets marked untrusted. Penalizing an unedited log doesn’t make a network safer — it just rewards better lies, and turns the one machine telling the truth into the only suspect.",
+      "source": "© Ray Gospedinsky"
     }
   ]
 }

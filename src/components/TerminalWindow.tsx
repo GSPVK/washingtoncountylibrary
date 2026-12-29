@@ -363,7 +363,8 @@ export function TerminalWindow({
     state.transitionPhase === 'ecorp_active';
 
   const promptParts = getPromptParts(state);
-  const isPasswordPrompt = Boolean(state.pendingPrompt);
+  const isPasswordPrompt =
+    Boolean(state.pendingPrompt) && state.pendingPrompt?.type !== 'whatisit-confirm';
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -593,7 +594,7 @@ export function TerminalWindow({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (isPasswordPrompt) return;
+    if (state.pendingPrompt) return;
 
     if (e.key === 'ArrowUp') {
       e.preventDefault();

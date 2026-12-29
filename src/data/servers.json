@@ -94,7 +94,7 @@
         },
         "gspvk": {
           "username": "gspvk",
-          "password": "",
+          "password": "8008513377",
           "uid": 1001,
           "homeDir": "/home/gspvk",
           "canSudo": false,
@@ -119,11 +119,15 @@
         "memoryTotalMiB": 1024,
         "memoryUsedMiB": 418,
         "diskDevice": "/dev/sda1",
-        "diskTotalGiB": 20.0,
+        "diskTotalGiB": 20,
         "diskUsedGiB": 6.4,
         "uptimeText": "14 days, 6 hours, 22 mins",
         "uptimeMinutes": 20542,
-        "loadAverage": ["0.04", "0.08", "0.05"],
+        "loadAverage": [
+          "0.04",
+          "0.08",
+          "0.05"
+        ],
         "accentColor": "cyan",
         "asciiArt": [
           "       _,met$$$$$gg.          ",
@@ -230,14 +234,18 @@
         "memoryTotalMiB": 524288,
         "memoryUsedMiB": 128864,
         "diskDevice": "/dev/nvme0n1",
-        "diskTotalGiB": 7680.0,
-        "diskUsedGiB": 2304.0,
+        "diskTotalGiB": 7680,
+        "diskUsedGiB": 2304,
         "uptimeText": "127 days, 6 hours, 42 mins",
         "uptimeMinutes": 183282,
-        "loadAverage": ["0.42", "0.37", "0.31"],
+        "loadAverage": [
+          "0.42",
+          "0.37",
+          "0.31"
+        ],
         "accentColor": "red",
         "asciiArt": [
-		  "                              ",
+          "                              ",
           "       ████████████████████   ",
           "       ████████████████████   ",
           "      █████                   ",

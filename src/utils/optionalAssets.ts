@@ -43,6 +43,7 @@ export const optionalAssets = {
   snowmanGif: resolveOptionalAsset('snowman.gif'),
   christmasGif: resolveOptionalAsset('christmas.gif'),
   offerGif: resolveOptionalAsset('offer.gif'),
+  ashbiePng: resolveOptionalAsset('ashbie.png'),
   snowshovelGif: resolveOptionalAsset('snowshovel.gif'),
   snowshovelWalkPng: resolveOptionalAsset('snowshovel-walk.png'),
   ecorpBg: resolveOptionalAsset('ecorp.png'),
