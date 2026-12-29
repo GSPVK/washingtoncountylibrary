@@ -39,6 +39,7 @@ import {
   isFsocietyHiddenRoute,
 } from './routing';
 import { ALL_ACHIEVEMENTS, getVaultKeepsakeNote } from './story';
+import { resolveTabCompletion } from './tabComplete';
 import {
   FEELINGS_INSTALL_OUTPUT,
   getPromptParts,
@@ -1148,6 +1149,7 @@ test('gspvk on LIB-WEB-01 requires password 8008513377, lands in home and return
         'autism',
         'snow',
         'lights',
+        'tinsel [main|current|other|red|green|blue|cyan|purple|silver|gold|#hex|off]',
         '67',
         'sus',
         'walter',
@@ -1604,6 +1606,37 @@ test('snow, lights/garland and princest terminal Easter egg commands work', () =
   );
   const garlandOff = processTerminalInput(lightsOn.nextState, 'garland');
   assert.equal(garlandOff.nextState.garlandActive, false);
+
+  assert.equal(base.tinselActive, false);
+  assert.equal(base.tinselColor, 'current');
+  const tinselOn = processTerminalInput(base, 'tinsel');
+  assert.equal(tinselOn.nextState.tinselActive, true);
+  assert.ok(tinselOn.nextState.terminalLines.some((l) => l.text.includes('ruby garnet')));
+
+  const tinselMain = processTerminalInput(base, 'tinsel main');
+  assert.equal(tinselMain.nextState.tinselActive, true);
+  assert.equal(tinselMain.nextState.tinselColor, 'main');
+  assert.ok(tinselMain.nextState.terminalLines.some((l) => l.text.includes('portal gold')));
+
+  const tinselOther = processTerminalInput(base, 'tinsel other');
+  assert.equal(tinselOther.nextState.tinselActive, true);
+  assert.equal(tinselOther.nextState.tinselColor, 'other');
+  assert.ok(tinselOther.nextState.terminalLines.some((l) => l.text.includes('ice cyan')));
+
+  const tinselCustom = processTerminalInput(base, 'мишура purple');
+  assert.equal(tinselCustom.nextState.tinselActive, true);
+  assert.equal(tinselCustom.nextState.tinselColor, 'purple');
+  assert.ok(tinselCustom.nextState.terminalLines.some((l) => l.text.includes('amethyst violet')));
+
+  const tinselHex = processTerminalInput(base, 'TINSEL #33cc99');
+  assert.equal(tinselHex.nextState.tinselActive, true);
+  assert.equal(tinselHex.nextState.tinselColor, '#33cc99');
+
+  const tinselOff = processTerminalInput(tinselOn.nextState, 'tinsel off');
+  assert.equal(tinselOff.nextState.tinselActive, false);
+  const tinselBadArg = processTerminalInput(base, 'tinsel unknowncolor');
+  assert.equal(tinselBadArg.nextState.tinselActive, false);
+  assert.ok(tinselBadArg.nextState.terminalLines.some((l) => l.kind === 'error'));
 
   for (const command of ['princest', 'принцест', 'Princest', 'Принцест', 'PRINCEST', 'ПРИНЦЕСТ']) {
     const res = processTerminalInput(base, command);
@@ -2356,3 +2389,158 @@ test('car quiz shuffles questions/options, explains every wrong choice, and rout
   assert.equal(detectNotFoundPath('/', '#/quiz', 'localhost'), null);
 });
 
+test('file inspection valued flags, globs, wc, stat -c, file -bi, du -d, and find predicates work without bogus file errors', () => {
+  const base = createInitialGameState('admin');
+  const cmds = [
+    'tail -n 20 /var/log/auth.log',
+    'tail -n 40 /var/log/wcpl-sync.log',
+    'tail -n 20 /var/log/syslog',
+    'head -n 2 /etc/hosts',
+    'head -2 /etc/hosts',
+    'tail -n +2 /etc/hosts',
+    'cat -n /etc/hosts',
+    'stat -c "%a %U %n" /etc/hosts',
+    'file -bi /etc/hosts',
+    'du -hd 1 /var',
+    'wc -l /var/log/auth.log',
+    'less -N /etc/hosts',
+    'find /var -maxdepth 1 -type d 2>/dev/null',
+    'ls -lh /var/log/*.log',
+    'tail -q -n 1 /etc/hosts /opt/library/backup.conf',
+    'grep -E "REMOTE_ALIAS|REMOTE_HOST" /opt/library/backup.conf',
+  ];
+
+  const res = runCmds(base, cmds).state;
+  const added = res.terminalLines.slice(base.terminalLines.length);
+  const errorLines = added.filter((l) => l.kind === 'error');
+  assert.deepEqual(errorLines, [], `Unexpected errors: ${errorLines.map((e) => e.text).join(' | ')}`);
+
+  const out = stripAnsi(added.map((l) => l.text).join('\n'));
+  assert.ok(out.includes('10.30.14.30'));
+  assert.ok(out.includes('644 root /etc/hosts'));
+  assert.ok(out.includes('text/plain; charset=us-ascii'));
+  assert.ok(out.includes('     1  '));
+  assert.ok(out.includes('/var/log/auth.log'));
+  assert.ok(out.includes('REMOTE_ALIAS=cs30.ecorp.internal'));
+});
+
+test('upgraded systemctl, service, and journalctl support full flags, subcommands, and clean inactive status', () => {
+  let state = createInitialGameState('admin');
+
+  const checkStart = state.terminalLines.length;
+  state = runCmds(state, [
+    'systemctl -l status nginx -n 2',
+    'systemctl show nginx -p ActiveState,MainPID --value',
+    'systemctl is-failed nginx',
+    'systemctl list-dependencies',
+    'service --status-all',
+    'service nginx status',
+    'journalctl -r -n 1',
+    'journalctl -k -n 2',
+  ]).state;
+
+  const checkOut = stripAnsi(
+    state.terminalLines.slice(checkStart).map((l) => l.text).join('\n')
+  );
+  assert.ok(checkOut.includes('Docs: man:nginx(8)'));
+  assert.ok(checkOut.includes('Tasks: 4 (limit: 4915)'));
+  assert.ok(checkOut.includes('Memory:'));
+  assert.ok(checkOut.includes('CGroup: /system.slice/nginx.service'));
+  assert.ok(checkOut.includes(' [ + ]  nginx'));
+  assert.ok(checkOut.includes('multi-user.target'));
+
+  // Stop nginx with --now and verify inactive status hides Memory/CGroup
+  const stopStart = state.terminalLines.length;
+  state = runCmds(state, [
+    'sudo systemctl disable --now nginx',
+    'wcpl-legacy',
+    'systemctl status nginx',
+    'systemctl list-units --state=inactive',
+    'sudo systemctl daemon-reload',
+    'sudo systemctl try-restart nginx',
+  ]).state;
+  const stopOut = stripAnsi(
+    state.terminalLines.slice(stopStart).map((l) => l.text).join('\n')
+  );
+  const statusIdx = stopOut.indexOf('nginx.service -');
+  const afterStatus = stopOut.slice(statusIdx, stopOut.indexOf('UNIT', statusIdx));
+  assert.equal(afterStatus.includes('Memory:'), false);
+  assert.equal(afterStatus.includes('CGroup:'), false);
+  assert.ok(stopOut.includes('Systemd unit configuration reloaded.'));
+  assert.ok(stopOut.includes('skipped try-restart'));
+
+  // CS30 systemctl cat reads VFS unit file /etc/systemd/system/fsociety-monitor.service
+  let cs30 = runCmds(state, ['ssh e_maint@10.30.14.30', 'ecorp#2015!cs30']).state;
+  const catStart = cs30.terminalLines.length;
+  cs30 = runCmds(cs30, [
+    'systemctl cat fsociety-monitor',
+    'systemctl list-dependencies fsociety-monitor',
+    'journalctl -p warning -n 2',
+  ]).state;
+  const cs30Out = stripAnsi(
+    cs30.terminalLines.slice(catStart).map((l) => l.text).join('\n')
+  );
+  assert.ok(cs30Out.includes('# Note left by unknown UID 0 session'));
+  assert.ok(cs30Out.includes('auditd.service'));
+});
+
+test('help <cmd>, man <cmd>, --help, sudo modes, ps -u, pipes, and Tab completion preserve secrets and work end-to-end', () => {
+  let state = createInitialGameState('admin');
+  const startLen = state.terminalLines.length;
+  state = runCmds(state, [
+    'help systemctl',
+    'man grep',
+    'help matrix',
+    'man fsociety',
+    'df --help',
+    'grep --help',
+    'sudo --help',
+    'sudo -l',
+    'wcpl-legacy',
+    'sudo -k',
+    'sudo whoami',
+  ]).state;
+
+  // After sudo -k, sudo whoami must prompt for password again instead of running as root
+  assert.equal(state.pendingPrompt?.type, 'sudo-password');
+
+  const out = stripAnsi(state.terminalLines.slice(startLen).map((l) => l.text).join('\n'));
+  assert.ok(out.includes('systemctl [OPTIONS] <SUBCOMMAND>'));
+  assert.ok(out.includes('GREP(1)'));
+  assert.ok(out.includes("no help topics match 'matrix'"));
+  assert.ok(out.includes('No manual entry for fsociety'));
+  assert.ok(out.includes('(ALL : ALL) ALL'));
+
+  // Multi-stage pipeline strips ANSI and supports grep -E / head / wc -l
+  let piped = createInitialGameState('admin');
+  piped = runCmds(piped, [
+    'ps aux | grep root | wc -l',
+    'systemctl list-units | grep active | head -n 2',
+  ]).state;
+  const pipeOut = piped.terminalLines.slice(-3).map((l) => stripAnsi(l.text)).join('\n');
+  assert.ok(pipeOut.includes('active'));
+
+  // Context-aware Tab completion on LIB-WEB-01 & CS30
+  const freshLib = createInitialGameState('admin');
+  assert.equal(resolveTabCompletion(freshLib, 'syste'), 'systemctl ');
+  assert.equal(resolveTabCompletion(freshLib, 'systemctl st'), null);
+  assert.equal(resolveTabCompletion(freshLib, 'systemctl list-u'), 'systemctl list-unit');
+  assert.equal(resolveTabCompletion(freshLib, 'systemctl status ng'), 'systemctl status nginx.service ');
+  assert.equal(resolveTabCompletion(freshLib, 'service lib'), 'service library-backup ');
+  assert.equal(resolveTabCompletion(freshLib, 'cat /opt/lib'), 'cat /opt/library/');
+  assert.equal(resolveTabCompletion(freshLib, 'cat /opt/library/ba'), 'cat /opt/library/backup.conf ');
+  assert.equal(resolveTabCompletion(freshLib, 'help mat'), null);
+
+  // CS30 shows astsu/astu in help and Tab completion and records ps -u root clue
+  const cs30 = runCmds(freshLib, [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'ps -u root',
+    'help',
+    'astsu --help',
+  ]).state;
+  assert.equal(cs30.discoveredClues.includes('elliot-ps-root'), true);
+  assert.equal(resolveTabCompletion(cs30, 'asts'), 'astsu ');
+  const csHelp = stripAnsi(cs30.terminalLines.map((l) => l.text).join('\n'));
+  assert.ok(csHelp.includes('astsu / astu'));
+});

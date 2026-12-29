@@ -2,10 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Award, RotateCcw, X } from 'lucide-react';
 import { parseAnsiSegments } from '../engine/ansi';
 import { ElliotThought } from '../engine/elliotThoughts';
-import { getServerConfig } from '../engine/network';
+import { resolveTabCompletion } from '../engine/tabComplete';
 import { getPromptParts, NanoLaunchSpec } from '../engine/terminalEngine';
 import { GameState, LiveMonitorSpec, PromptParts, ServerId, TerminalLine } from '../engine/types';
-import { listDirectory, normalizePath } from '../engine/vfs';
 import { ChristmasArt } from './ChristmasArt';
 import { NewYearArt } from './NewYearArt';
 import { SixSevenArt } from './SixSevenArt';
@@ -14,6 +13,7 @@ import { HolidayGarland } from './HolidayGarland';
 import { HtopView } from './HtopView';
 import { LiveMonitorView } from './LiveMonitorView';
 import { NanoEditor } from './NanoEditor';
+import { TerminalTinsel } from './TerminalTinsel';
 import { XmmsPlayer, XmmsPlayerProps } from './XmmsPlayer';
 
 interface TerminalWindowProps {
@@ -43,71 +43,6 @@ interface TerminalWindowProps {
   onShowEnding: () => void;
   onResetGame: () => void;
 }
-
-const KNOWN_COMMANDS = [
-  'help',
-  'whoami',
-  'id',
-  'hostname',
-  'pwd',
-  'date',
-  'uname',
-  'uptime',
-  'who',
-  'w',
-  'env',
-  'printenv',
-  'which',
-  'neofetch',
-  'systemctl',
-  'journalctl',
-  'ps',
-  'pstree',
-  'lsof',
-  'dmesg',
-  'vmstat',
-  'iostat',
-  'top',
-  'htop',
-  'watch',
-  'df',
-  'du',
-  'free',
-  'clear',
-  'history',
-  'ls',
-  'cd',
-  'cat',
-  'head',
-  'tail',
-  'less',
-  'more',
-  'find',
-  'grep',
-  'stat',
-  'file',
-  'chmod',
-  'cp',
-  'rm',
-  'mkdir',
-  'touch',
-  'nano',
-  'ip',
-  'netstat',
-  'iptables',
-  'iptables-save',
-  'iftop',
-  'nload',
-  'ping',
-  'whois',
-  'crontab',
-  'traceroute',
-  'ssh',
-  'sudo',
-  'su',
-  'exit',
-  'logout',
-];
 
 function PromptSpan({ parts }: { parts: PromptParts }) {
   if (parts.kind === 'password') {
@@ -621,35 +556,9 @@ export function TerminalWindow({
       onExecuteInput('clear');
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      const parts = inputVal.split(/\s+/);
-      if (parts.length <= 1) {
-        const prefix = parts[0] ?? '';
-        const match = KNOWN_COMMANDS.find((c) => c.startsWith(prefix));
-        if (match) setInputVal(`${match} `);
-        return;
-      }
-      const lastPart = parts[parts.length - 1];
-      const server = getServerConfig(state.activeServer);
-      const home = server.users[state.activeUser]?.homeDir ?? `/home/${state.activeUser}`;
-      const cwd = state.cwdByServer[state.activeServer];
-      const effectiveUser = parts[0] === 'sudo' ? 'root' : state.activeUser;
-      const slashIdx = lastPart.lastIndexOf('/');
-      const dirPart = slashIdx >= 0 ? lastPart.slice(0, slashIdx + 1) : '';
-      const filePrefix = slashIdx >= 0 ? lastPart.slice(slashIdx + 1) : lastPart;
-      const targetDir = dirPart ? normalizePath(cwd, dirPart, home) : cwd;
-      const listed = listDirectory(
-        state.filesystems[state.activeServer],
-        targetDir,
-        effectiveUser,
-        { showAll: filePrefix.startsWith('.'), long: false },
-        state.canonical.bonusUnlocked
-      );
-      if (listed.ok) {
-        const match = listed.entries.find((entry) => entry.startsWith(filePrefix));
-        if (match) {
-          parts[parts.length - 1] = `${dirPart}${match}`;
-          setInputVal(parts.join(' '));
-        }
+      const completed = resolveTabCompletion(state, inputVal);
+      if (completed !== null) {
+        setInputVal(completed);
       }
     }
   };
@@ -722,6 +631,12 @@ export function TerminalWindow({
           }
         }}
       >
+        {state.tinselActive && (
+          <TerminalTinsel
+            serverId={state.activeServer}
+            colorMode={state.tinselColor}
+          />
+        )}
       {/* Window Title Bar */}
       <div
         className={`relative z-20 flex items-center justify-between gap-3 px-3 py-2 select-none ${

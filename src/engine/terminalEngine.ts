@@ -1,5 +1,7 @@
 import storyData from '../data/story.json';
+import { stripAnsi } from './ansi';
 import { CHRISTMAS_ASCII_ART } from './christmasArt';
+import { getCommandHelpLines } from './commandHelp';
 import { NEW_YEAR_ASCII_FRAMES } from './newYearArt';
 import { ROBOT_ASCII_ART_FIRST, ROBOT_ASCII_ART_SECOND } from './robotArt';
 import { SIX_SEVEN_ASCII_FRAMES } from './sixSevenArt';
@@ -37,6 +39,7 @@ import {
 } from './story';
 import {
   buildStructuredHelpLines,
+  compileGrepRegex,
   runDfCommand,
   runDuCommand,
   runEnvCommand,
@@ -51,10 +54,15 @@ import {
   runStatCommand,
   runTopCommand,
   runUptimeCommand,
+  runWcCommand,
   runWhichCommand,
   runWhoOrWCommand,
 } from './systemCommands';
-import { runJournalctlCommand, runSystemctlCommand } from './systemd';
+import { runJournalctlCommand, runServiceCommand, runSystemctlCommand } from './systemd';
+import {
+  parseTinselCommandArgs,
+  resolveTerminalTinselPalette,
+} from './terminalTinsel';
 import {
   GameState,
   LiveMonitorSpec,
@@ -66,6 +74,7 @@ import {
 import {
   chmodNode,
   copyNode,
+  expandGlobPaths,
   getNodeDirect,
   getNodeWithTraversal,
   listDirectory,
@@ -74,7 +83,6 @@ import {
   openFileForEditor,
   readFileContent,
   removeNode,
-  splitParentAndName,
   touchFile,
   writeFileContent,
 } from './vfs';
@@ -101,6 +109,8 @@ const BONUS_COMMAND_NAMES = new Set([
   'snow',
   'lights',
   'garland',
+  'tinsel',
+  'мишура',
   'princest',
   'принцест',
   'christmas',
@@ -191,30 +201,18 @@ function recordClue(state: GameState, clueId: string): GameState {
   };
 }
 
-function expandWildcardArg(
-  state: GameState,
-  arg: string,
-  effectiveUser: string
-): string[] {
-  if (!arg.includes('*')) return [arg];
-  const server = getServerConfig(state.activeServer);
-  const homeDir = server.users[effectiveUser]?.homeDir ?? `/home/${effectiveUser}`;
-  const cwd = state.cwdByServer[state.activeServer];
-  const abs = normalizePath(cwd, arg, homeDir);
-  const { parentPath, name } = splitParentAndName(abs);
-  if (name !== '*') return [arg];
-  const root = state.filesystems[state.activeServer];
-  const listed = listDirectory(
-    root,
-    parentPath,
-    effectiveUser,
-    { showAll: false, long: false },
-    state.canonical.bonusUnlocked
-  );
-  if (!listed.ok || listed.entries.length === 0) return [arg];
-  return listed.entries.map((entry) =>
-    parentPath === '/' ? `/${entry}` : `${parentPath}/${entry}`
-  );
+function pushCommandHelp(
+  commandName: string,
+  pushOut: (text: string, kind?: TerminalLine['kind']) => void
+): boolean {
+  const lines = getCommandHelpLines(commandName, 'help');
+  if (!lines) return false;
+  lines.forEach((l) => pushOut(l.text, l.kind));
+  return true;
+}
+
+function hasHelpFlag(args: string[]): boolean {
+  return args.includes('-h') || args.includes('--help');
 }
 
 function checkCanonicalUnlock(state: GameState): {
@@ -398,6 +396,29 @@ function executeParsedCommand(
     };
   }
 
+  // Handle sudo help & timestamp invalidation before auth checks
+  if (parsed.sudoMode === 'help') {
+    pushCommandHelp('sudo', pushOut);
+    return {
+      nextState: {
+        ...nextState,
+        terminalLines: [...nextState.terminalLines, ...outputLines],
+      },
+    };
+  }
+  if (parsed.sudoMode === 'invalidate') {
+    return {
+      nextState: {
+        ...nextState,
+        sudoAuthenticatedServers: {
+          ...nextState.sudoAuthenticatedServers,
+          [nextState.activeServer]: false,
+        },
+        terminalLines: [...nextState.terminalLines, ...outputLines],
+      },
+    };
+  }
+
   // Handle sudo privilege escalation
   let effectiveUser = nextState.activeUser;
   if (parsed.isSudo) {
@@ -419,6 +440,18 @@ function executeParsedCommand(
         },
       };
     }
+
+    const targetSudoUser = parsed.sudoAsUser ?? 'root';
+    if (parsed.sudoAsUser && !server.users[targetSudoUser]) {
+      pushOut(`sudo: unknown user: ${parsed.sudoAsUser}`, 'error');
+      return {
+        nextState: {
+          ...nextState,
+          terminalLines: [...nextState.terminalLines, ...outputLines],
+        },
+      };
+    }
+
     const alreadyAuthed =
       nextState.activeUser === 'root' ||
       isGspvkFeelingsSudo ||
@@ -438,14 +471,35 @@ function executeParsedCommand(
         },
       };
     }
-    effectiveUser = 'root';
-    if (parsed.command === 'su' || parsed.command === '-i') {
+
+    if (parsed.sudoMode === 'validate') {
+      return { nextState };
+    }
+
+    if (parsed.sudoMode === 'list') {
+      pushOut(`Matching Defaults entries for ${nextState.activeUser} on ${server.hostname}:`);
+      pushOut('    env_reset, mail_badpass, secure_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
+      pushOut('');
+      pushOut(`User ${nextState.activeUser} may run the following commands on ${server.hostname}:`);
+      pushOut('    (ALL : ALL) ALL');
+      return {
+        nextState: {
+          ...nextState,
+          terminalLines: [...nextState.terminalLines, ...outputLines],
+        },
+      };
+    }
+
+    effectiveUser = targetSudoUser;
+    if (parsed.sudoMode === 'shell') {
+      const targetHome = server.users[targetSudoUser]?.homeDir ?? cwd;
+      const isLoginShell = /\s(-i|--login)(\s|$)/.test(parsed.raw);
       nextState = {
         ...nextState,
-        activeUser: 'root',
+        activeUser: targetSudoUser,
         cwdByServer: {
           ...nextState.cwdByServer,
-          [nextState.activeServer]: cwd,
+          [nextState.activeServer]: isLoginShell ? targetHome : cwd,
         },
       };
       return { nextState };
@@ -453,7 +507,7 @@ function executeParsedCommand(
   }
 
   if (parsed.command === 'sudo' && parsed.args.length === 0) {
-    pushOut('usage: sudo <command>');
+    pushOut('usage: sudo [-l|-i|-s|-k|-v|-u user] <command>');
     return {
       nextState: {
         ...nextState,
@@ -472,6 +526,7 @@ function executeParsedCommand(
     'tail',
     'less',
     'more',
+    'wc',
     'nano',
     'grep',
   ]);
@@ -480,10 +535,38 @@ function executeParsedCommand(
     nextState.activeServer === 'LIB-WEB-01' &&
     WHATISIT_READ_COMMANDS.has(parsed.command)
   ) {
-    const nonFlagArgs = parsed.args.filter((arg) => !arg.startsWith('-'));
+    const valuedFlagsByCmd: Record<string, Set<string>> = {
+      head: new Set(['-n', '-c', '--lines', '--bytes']),
+      tail: new Set(['-n', '-c', '--lines', '--bytes']),
+      less: new Set(['-n']),
+      more: new Set(['-n']),
+      grep: new Set(['-e', '-m', '-A', '-B', '-C', '--regexp', '--max-count']),
+    };
+    const valued = valuedFlagsByCmd[parsed.command];
+    const nonFlagArgs: string[] = [];
+    for (let i = 0; i < parsed.args.length; i += 1) {
+      const arg = parsed.args[i];
+      if (arg === '--') {
+        nonFlagArgs.push(...parsed.args.slice(i + 1));
+        break;
+      }
+      if (valued?.has(arg)) {
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith('-') || (parsed.command === 'less' || parsed.command === 'more') && /^\+\d+$/.test(arg)) {
+        continue;
+      }
+      nonFlagArgs.push(arg);
+    }
     const candidateArgs =
-      parsed.command === 'grep' ? nonFlagArgs.slice(1) : nonFlagArgs;
-    const targetsWhatisit = candidateArgs.some((arg) => {
+      parsed.command === 'grep' && !parsed.args.some((a) => a === '-e' || a.startsWith('--regexp=') || /^-.*e/.test(a))
+        ? nonFlagArgs.slice(1)
+        : nonFlagArgs;
+    const expandedCandidates = candidateArgs.flatMap((arg) =>
+      expandGlobPaths(root, cwd, effectiveHome, arg, effectiveUser, nextState.canonical.bonusUnlocked)
+    );
+    const targetsWhatisit = expandedCandidates.some((arg) => {
       const abs = normalizePath(cwd, arg, effectiveHome);
       if (abs !== WHATISIT_PATH) return false;
       const lookup = getNodeWithTraversal(
@@ -516,7 +599,40 @@ function executeParsedCommand(
 
   switch (parsed.command) {
     case 'help': {
-      buildStructuredHelpLines().forEach((line) => pushOut(line.text, line.kind));
+      const topic = parsed.args.find((a) => !a.startsWith('-'));
+      if (topic) {
+        const topicLines = getCommandHelpLines(topic, 'help');
+        if (topicLines) {
+          topicLines.forEach((l) => pushOut(l.text, l.kind));
+        } else {
+          pushOut(`-bash: help: no help topics match '${topic}'. Try 'help'.`, 'error');
+        }
+      } else {
+        buildStructuredHelpLines(nextState.activeServer).forEach((line) =>
+          pushOut(line.text, line.kind)
+        );
+      }
+      break;
+    }
+
+    case 'man': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('man', pushOut);
+        break;
+      }
+      const nonFlags = parsed.args.filter((a) => !a.startsWith('-'));
+      const topic =
+        nonFlags.length >= 2 && /^[1-8]$/.test(nonFlags[0]) ? nonFlags[1] : nonFlags[0];
+      if (!topic) {
+        pushOut('What manual page do you want?', 'error');
+        break;
+      }
+      const manLines = getCommandHelpLines(topic, 'man');
+      if (manLines) {
+        manLines.forEach((l) => pushOut(l.text, l.kind));
+      } else {
+        pushOut(`No manual entry for ${topic}`, 'error');
+      }
       break;
     }
 
@@ -531,32 +647,56 @@ function executeParsedCommand(
     }
 
     case 'whoami': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('whoami', pushOut);
+        break;
+      }
       pushOut(effectiveUser);
       break;
     }
 
     case 'id': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('id', pushOut);
+        break;
+      }
       const uid = server.users[effectiveUser]?.uid ?? 1000;
       pushOut(`uid=${uid}(${effectiveUser}) gid=${uid}(${effectiveUser}) groups=${uid}(${effectiveUser})`);
       break;
     }
 
     case 'hostname': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('hostname', pushOut);
+        break;
+      }
       pushOut(server.hostname);
       break;
     }
 
     case 'pwd': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('pwd', pushOut);
+        break;
+      }
       pushOut(cwd);
       break;
     }
 
     case 'date': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('date', pushOut);
+        break;
+      }
       pushOut(formatUnixDate());
       break;
     }
 
     case 'uname': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('uname', pushOut);
+        break;
+      }
       const flag = parsed.args[0];
       if (flag === '-a') {
         pushOut(server.kernel);
@@ -576,13 +716,20 @@ function executeParsedCommand(
     }
 
     case 'neofetch': {
-      const res = runNeofetch(nextState, effectiveUser);
+      const res = runNeofetch(nextState, effectiveUser, parsed.args);
       res.lines.forEach((l) => pushOut(l.text, l.kind));
       break;
     }
 
     case 'systemctl': {
       const res = runSystemctlCommand(nextState, parsed.args, effectiveUser);
+      nextState = res.nextState;
+      res.lines.forEach((l) => pushOut(l.text, l.kind));
+      break;
+    }
+
+    case 'service': {
+      const res = runServiceCommand(nextState, parsed.args, effectiveUser);
       nextState = res.nextState;
       res.lines.forEach((l) => pushOut(l.text, l.kind));
       break;
@@ -602,7 +749,12 @@ function executeParsedCommand(
       const psFlags = parsed.args.join(' ');
       if (
         nextState.activeServer === 'BKUW300PS345672' &&
-        (psFlags.includes('aux') || psFlags.includes('-ef') || psFlags.includes('-e') || psFlags.includes('-a'))
+        (psFlags.includes('aux') ||
+          psFlags.includes('-ef') ||
+          psFlags.includes('-e') ||
+          psFlags.includes('-a') ||
+          psFlags.includes('-A') ||
+          /\broot\b/.test(psFlags))
       ) {
         nextState = recordClue(nextState, 'elliot-ps-root');
       }
@@ -613,6 +765,10 @@ function executeParsedCommand(
     case 'astu': {
       if (nextState.activeServer !== 'BKUW300PS345672') {
         pushOut(`-bash: ${parsed.command}: command not found`, 'error');
+        break;
+      }
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp(parsed.command, pushOut);
         break;
       }
       const astsuArgs = parsed.args.map((arg) => arg.toLowerCase());
@@ -635,7 +791,7 @@ function executeParsedCommand(
         const targetPath = parsed.args.find((arg) => !arg.startsWith('-'));
         const normalizedTarget = targetPath?.replace(/^\.\//, '');
         if (normalizedTarget && !/(^|\/)root\/fsociety\/?$/.test(normalizedTarget)) {
-          pushOut(`astsu: no archived listing for ${targetPath}`, 'error');
+          pushOut(`${parsed.command}: no archived listing for ${targetPath}`, 'error');
           break;
         }
         [
@@ -659,16 +815,28 @@ function executeParsedCommand(
     }
 
     case 'dmesg': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('dmesg', pushOut);
+        break;
+      }
       runDmesgCommand(nextState).forEach((l) => pushOut(l));
       break;
     }
 
     case 'netstat': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('netstat', pushOut);
+        break;
+      }
       runNetstatCommand(nextState, parsed.args).forEach((l) => pushOut(l));
       break;
     }
 
     case 'iptables': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('iptables', pushOut);
+        break;
+      }
       runIptablesCommand(nextState, parsed.args).lines.forEach((l) =>
         pushOut(l.text, l.kind)
       );
@@ -677,6 +845,10 @@ function executeParsedCommand(
     }
 
     case 'iptables-save': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('iptables-save', pushOut);
+        break;
+      }
       runIptablesSaveCommand(nextState, parsed.args).lines.forEach((l) =>
         pushOut(l.text, l.kind)
       );
@@ -685,16 +857,28 @@ function executeParsedCommand(
     }
 
     case 'lsof': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('lsof', pushOut);
+        break;
+      }
       runLsofCommand(nextState, parsed.args, effectiveUser).forEach((l) => pushOut(l));
       break;
     }
 
     case 'pstree': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('pstree', pushOut);
+        break;
+      }
       runPstreeCommand(nextState, parsed.args, effectiveUser).forEach((l) => pushOut(l));
       break;
     }
 
     case 'vmstat': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('vmstat', pushOut);
+        break;
+      }
       const nums = parsed.args.filter((a) => !a.startsWith('-'));
       const delaySec = nums[0] !== undefined ? Number(nums[0]) : 1;
       const countVal = nums[1] !== undefined ? Number(nums[1]) : null;
@@ -725,6 +909,10 @@ function executeParsedCommand(
     }
 
     case 'iostat': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('iostat', pushOut);
+        break;
+      }
       const nums = parsed.args.filter((a) => !a.startsWith('-'));
       const delaySec = nums[0] !== undefined ? Number(nums[0]) : 2;
       const countVal = nums[1] !== undefined ? Number(nums[1]) : null;
@@ -755,6 +943,10 @@ function executeParsedCommand(
     }
 
     case 'top': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('top', pushOut);
+        break;
+      }
       nextState = unlockAchievement(nextState, 'ach-task-manager');
       const isBatch = parsed.args.some(
         (a) => a === '-b' || a.startsWith('-b') || a === '-n' || a.startsWith('-n')
@@ -896,13 +1088,13 @@ function executeParsedCommand(
     }
 
     case 'uptime': {
-      runUptimeCommand(nextState).lines.forEach((l) => pushOut(l.text, l.kind));
+      runUptimeCommand(nextState, parsed.args).lines.forEach((l) => pushOut(l.text, l.kind));
       break;
     }
 
     case 'who':
     case 'w': {
-      runWhoOrWCommand(nextState, parsed.command, effectiveUser).lines.forEach((l) =>
+      runWhoOrWCommand(nextState, parsed.command, effectiveUser, parsed.args).lines.forEach((l) =>
         pushOut(l.text, l.kind)
       );
       break;
@@ -930,6 +1122,13 @@ function executeParsedCommand(
 
     case 'stat': {
       runStatCommand(nextState, parsed.args, effectiveUser, effectiveHome).lines.forEach((l) =>
+        pushOut(l.text, l.kind)
+      );
+      break;
+    }
+
+    case 'wc': {
+      runWcCommand(nextState, parsed.args, effectiveUser, effectiveHome).lines.forEach((l) =>
         pushOut(l.text, l.kind)
       );
       break;
@@ -977,6 +1176,10 @@ function executeParsedCommand(
     }
 
     case 'history': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('history', pushOut);
+        break;
+      }
       nextState.commandHistory.forEach((cmd, idx) => {
         pushOut(`${String(idx + 1).padStart(4, ' ')}  ${cmd}`);
       });
@@ -984,19 +1187,96 @@ function executeParsedCommand(
     }
 
     case 'ls': {
-      let showAll = false;
-      let long = false;
-      const targets: string[] = [];
-      for (const arg of parsed.args) {
-        if (arg.startsWith('-') && arg.length > 1) {
-          if (arg.includes('a')) showAll = true;
-          if (arg.includes('l')) long = true;
-        } else {
-          targets.push(arg);
-        }
+      if (parsed.args.includes('--help')) {
+        pushCommandHelp('ls', pushOut);
+        break;
       }
-      const paths = targets.length > 0 ? targets : [cwd];
-      for (const target of paths) {
+      let showAll = false;
+      let almostAll = false;
+      let long = false;
+      let human = false;
+      let directorySelf = false;
+      let onePerLine = false;
+      let sortTime = false;
+      let sortSize = false;
+      let reverse = false;
+      let endOfFlags = false;
+      let lsOptionError: string | null = null;
+      const targets: string[] = [];
+
+      for (let i = 0; i < parsed.args.length; i += 1) {
+        const arg = parsed.args[i];
+        if (!endOfFlags && arg === '--') {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && arg === '--all') {
+          showAll = true;
+          continue;
+        }
+        if (!endOfFlags && arg === '--almost-all') {
+          almostAll = true;
+          continue;
+        }
+        if (!endOfFlags && arg === '--human-readable') {
+          human = true;
+          continue;
+        }
+        if (!endOfFlags && arg === '--directory') {
+          directorySelf = true;
+          continue;
+        }
+        if (!endOfFlags && arg === '--reverse') {
+          reverse = true;
+          continue;
+        }
+        if (!endOfFlags && (arg === '--color' || arg.startsWith('--color='))) {
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+          if (arg.startsWith('--')) {
+            lsOptionError = `ls: unrecognized option '${arg}'`;
+            break;
+          }
+          const chars = arg.slice(1);
+          for (let c = 0; c < chars.length; c += 1) {
+            const ch = chars[c];
+            if (ch === 'a') showAll = true;
+            else if (ch === 'A') almostAll = true;
+            else if (ch === 'l') long = true;
+            else if (ch === 'h') human = true;
+            else if (ch === 'd') directorySelf = true;
+            else if (ch === '1') onePerLine = true;
+            else if (ch === 't') sortTime = true;
+            else if (ch === 'S') sortSize = true;
+            else if (ch === 'r') reverse = true;
+            else if (ch === 'F' || ch === 'G' || ch === 'p') continue;
+            else if (ch === 'w') {
+              const rest = chars.slice(c + 1);
+              if (!rest) i += 1;
+              break;
+            } else {
+              lsOptionError = `ls: invalid option -- '${ch}'`;
+              break;
+            }
+          }
+          if (lsOptionError) break;
+          continue;
+        }
+        targets.push(arg);
+      }
+
+      if (lsOptionError) {
+        pushOut(lsOptionError, 'error');
+        break;
+      }
+
+      const rawTargets = targets.length > 0 ? targets : [cwd];
+      const expandedPaths = rawTargets.flatMap((t) =>
+        expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, nextState.canonical.bonusUnlocked)
+      );
+
+      for (const target of expandedPaths) {
         const abs = normalizePath(cwd, target, effectiveHome);
         if (abs === '/root/fsociety' && nextState.activeServer === 'BKUW300PS345672') {
           const check = getNodeWithTraversal(root, abs, effectiveUser, nextState.canonical.bonusUnlocked);
@@ -1012,13 +1292,13 @@ function executeParsedCommand(
           root,
           abs,
           effectiveUser,
-          { showAll, long },
+          { showAll, almostAll, long, human, directorySelf, onePerLine, sortTime, sortSize, reverse },
           nextState.canonical.bonusUnlocked
         );
         if (!res.ok) {
           pushOut(res.error, 'error');
         } else {
-          if (paths.length > 1) pushOut(`${target}:`);
+          if (expandedPaths.length > 1) pushOut(`${target}:`);
           res.lines.forEach((l) => pushOut(l));
         }
       }
@@ -1026,6 +1306,10 @@ function executeParsedCommand(
     }
 
     case 'cd': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('cd', pushOut);
+        break;
+      }
       const target = parsed.args[0] ?? '~';
       const abs = normalizePath(cwd, target, effectiveHome);
       const lookup = getNodeWithTraversal(
@@ -1062,69 +1346,321 @@ function executeParsedCommand(
     case 'cat':
     case 'head':
     case 'tail': {
-      const followMode =
-        parsed.command === 'tail' &&
-        parsed.args.some((a) => a.startsWith('-') && a.length > 1 && a.includes('f'));
-      const fileArgs = parsed.args.filter((a) => !a.startsWith('-'));
-      if (fileArgs.length === 0) {
-        pushOut(`${parsed.command}: missing file operand`, 'error');
+      const cmdName = parsed.command;
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp(cmdName, pushOut);
         break;
       }
+
+      let followMode = false;
+      let numberAll = false;
+      let numberNonBlank = false;
+      let squeezeBlank = false;
+      let showEnds = false;
+      let showTabs = false;
+      let quietHeader = false;
+      let verboseHeader = false;
+      let linesCount: number = 10;
+      let fromStartLine: number | null = null;
+      let excludeLastLines: number | null = null;
+      let bytesCount: number | null = null;
+      let endOfFlags = false;
+      let optionError: string | null = null;
+      const fileArgs: string[] = [];
+
+      const parseLineSpec = (raw: string): boolean => {
+        if (cmdName === 'tail' && /^\+\d+$/.test(raw)) {
+          fromStartLine = Math.max(1, Number(raw.slice(1)));
+          return true;
+        }
+        if (cmdName === 'head' && /^-\d+$/.test(raw)) {
+          excludeLastLines = Number(raw.slice(1));
+          return true;
+        }
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 0) return false;
+        linesCount = n;
+        fromStartLine = null;
+        excludeLastLines = null;
+        return true;
+      };
+
+      for (let i = 0; i < parsed.args.length; i += 1) {
+        const arg = parsed.args[i];
+        if (!endOfFlags && arg === '--') {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && cmdName === 'cat') {
+          if (arg === '--number') {
+            numberAll = true;
+            continue;
+          }
+          if (arg === '--number-nonblank') {
+            numberNonBlank = true;
+            continue;
+          }
+          if (arg === '--squeeze-blank') {
+            squeezeBlank = true;
+            continue;
+          }
+          if (arg === '--show-ends') {
+            showEnds = true;
+            continue;
+          }
+          if (arg === '--show-tabs') {
+            showTabs = true;
+            continue;
+          }
+          if (arg === '--show-all') {
+            showEnds = true;
+            showTabs = true;
+            continue;
+          }
+        }
+        if (!endOfFlags && (cmdName === 'head' || cmdName === 'tail')) {
+          if (arg === '--quiet' || arg === '--silent') {
+            quietHeader = true;
+            continue;
+          }
+          if (arg === '--verbose') {
+            verboseHeader = true;
+            continue;
+          }
+          if (arg === '--follow' && cmdName === 'tail') {
+            followMode = true;
+            continue;
+          }
+          if (arg.startsWith('--lines=')) {
+            const val = arg.slice('--lines='.length);
+            if (!parseLineSpec(val)) {
+              optionError = `${cmdName}: invalid number of lines: '${val}'`;
+              break;
+            }
+            continue;
+          }
+          if (arg.startsWith('--bytes=')) {
+            const val = arg.slice('--bytes='.length);
+            const n = Number(val);
+            if (!Number.isInteger(n) || n < 0) {
+              optionError = `${cmdName}: invalid number of bytes: '${val}'`;
+              break;
+            }
+            bytesCount = n;
+            continue;
+          }
+          if (/^-\d+$/.test(arg)) {
+            linesCount = Number(arg.slice(1));
+            fromStartLine = null;
+            excludeLastLines = null;
+            continue;
+          }
+          if (arg === '-n' || arg === '--lines') {
+            const val = parsed.args[i + 1];
+            if (val === undefined || !parseLineSpec(val)) {
+              optionError = `${cmdName}: invalid number of lines: '${val ?? ''}'`;
+              break;
+            }
+            i += 1;
+            continue;
+          }
+          if (arg === '-c' || arg === '--bytes') {
+            const val = parsed.args[i + 1];
+            const n = Number(val);
+            if (val === undefined || !Number.isInteger(n) || n < 0) {
+              optionError = `${cmdName}: invalid number of bytes: '${val ?? ''}'`;
+              break;
+            }
+            bytesCount = n;
+            i += 1;
+            continue;
+          }
+        }
+        if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+          if (arg.startsWith('--')) {
+            optionError = `${cmdName}: unrecognized option '${arg}'`;
+            break;
+          }
+          const chars = arg.slice(1);
+          for (let c = 0; c < chars.length; c += 1) {
+            const ch = chars[c];
+            if (cmdName === 'cat') {
+              if (ch === 'n') numberAll = true;
+              else if (ch === 'b') numberNonBlank = true;
+              else if (ch === 's') squeezeBlank = true;
+              else if (ch === 'E') showEnds = true;
+              else if (ch === 'T') showTabs = true;
+              else if (ch === 'A') {
+                showEnds = true;
+                showTabs = true;
+              } else if (ch === 'u' || ch === 'v') {
+                continue;
+              } else {
+                optionError = `cat: invalid option -- '${ch}'`;
+                break;
+              }
+            } else {
+              if (ch === 'q') quietHeader = true;
+              else if (ch === 'v') verboseHeader = true;
+              else if (ch === 'f' && cmdName === 'tail') followMode = true;
+              else if (ch === 'n') {
+                const rest = chars.slice(c + 1);
+                const val = rest || parsed.args[i + 1];
+                if (val === undefined || !parseLineSpec(val)) {
+                  optionError = `${cmdName}: invalid number of lines: '${val ?? ''}'`;
+                  break;
+                }
+                if (!rest) i += 1;
+                break;
+              } else if (ch === 'c') {
+                const rest = chars.slice(c + 1);
+                const val = rest || parsed.args[i + 1];
+                const n = Number(val);
+                if (val === undefined || !Number.isInteger(n) || n < 0) {
+                  optionError = `${cmdName}: invalid number of bytes: '${val ?? ''}'`;
+                  break;
+                }
+                if (!rest) i += 1;
+                bytesCount = n;
+                break;
+              } else {
+                optionError = `${cmdName}: invalid option -- '${ch}'`;
+                break;
+              }
+            }
+          }
+          if (optionError) break;
+          continue;
+        }
+        fileArgs.push(arg);
+      }
+
+      if (optionError) {
+        pushOut(optionError, 'error');
+        break;
+      }
+
+      if (fileArgs.length === 0) {
+        pushOut(`${cmdName}: missing file operand`, 'error');
+        break;
+      }
+
+      const expandedFiles = fileArgs.flatMap((target) =>
+        expandGlobPaths(root, cwd, effectiveHome, target, effectiveUser, nextState.canonical.bonusUnlocked)
+      );
+
       let followAbsPath: string | null = null;
-      for (const target of fileArgs) {
+      const showHeaders = (cmdName === 'head' || cmdName === 'tail') && !quietHeader && (expandedFiles.length > 1 || verboseHeader);
+
+      expandedFiles.forEach((target, fileIdx) => {
         const abs = normalizePath(cwd, target, effectiveHome);
         const res = readFileContent(
           root,
           abs,
           effectiveUser,
-          nextState.canonical.bonusUnlocked
+          nextState.canonical.bonusUnlocked,
+          cmdName
         );
         if (!res.ok) {
           pushOut(res.error, 'error');
-        } else {
-          let lines = res.content.replace(/\n$/, '').split('\n');
-          if (parsed.command === 'head') lines = lines.slice(0, 10);
-          if (parsed.command === 'tail') lines = lines.slice(-10);
-          lines.forEach((l) => pushOut(l));
-          if (followMode) {
-            followAbsPath = abs;
-          }
-
-          // Track key ARG clues
-          if (abs === '/etc/hosts' || abs === '/etc/network/interfaces') {
-            nextState = recordClue(nextState, 'lib-network-hosts');
-          }
-          if (abs === '/opt/library/backup.conf') {
-            nextState = recordClue(nextState, 'lib-backup-conf');
-          }
-          if (abs === '/opt/library/ecorp_relay.cred' || abs === '/var/log/wcpl-sync.log') {
-            nextState = recordClue(nextState, 'lib-ssh-creds');
-          }
-          if (abs === '/var/log/auth.log' || abs === '/var/log/syslog') {
-            nextState = recordClue(nextState, 'lib-logs');
-          }
-          if (
-            nextState.activeServer === 'BKUW300PS345672' &&
-            abs === '/root/fsociety/readme.txt'
-          ) {
-            nextState = {
-              ...nextState,
-              canonical: { ...nextState.canonical, readReadme: true },
-            };
-            nextState = recordClue(nextState, 'cs30-readme');
-          }
-          if (
-            nextState.activeServer === 'BKUW300PS345672' &&
-            abs === '/root/fsociety/fsociety00.dat'
-          ) {
-            nextState = {
-              ...nextState,
-              canonical: { ...nextState.canonical, inspectedDat: true },
-            };
-            nextState = recordClue(nextState, 'cs30-dat');
-          }
+          return;
         }
-      }
+
+        if (showHeaders) {
+          if (fileIdx > 0) pushOut('');
+          pushOut(`==> ${target} <==`, 'system');
+        }
+
+        if (bytesCount !== null && (cmdName === 'head' || cmdName === 'tail')) {
+          const slicedText =
+            cmdName === 'head'
+              ? res.content.slice(0, bytesCount)
+              : bytesCount === 0
+                ? ''
+                : res.content.slice(-bytesCount);
+          const byteLines = slicedText === '' ? [] : slicedText.replace(/\n$/, '').split('\n');
+          byteLines.forEach((l) => pushOut(l));
+        } else {
+          let lines = res.content === '' ? [''] : res.content.replace(/\n$/, '').split('\n');
+          if (cmdName === 'head') {
+            if (excludeLastLines !== null) {
+              lines = excludeLastLines === 0 ? lines : lines.slice(0, Math.max(0, lines.length - excludeLastLines));
+            } else {
+              lines = linesCount === 0 ? [] : lines.slice(0, linesCount);
+            }
+          } else if (cmdName === 'tail') {
+            if (fromStartLine !== null) {
+              lines = lines.slice(fromStartLine - 1);
+            } else {
+              lines = linesCount === 0 ? [] : lines.slice(-linesCount);
+            }
+          } else if (cmdName === 'cat') {
+            const processed: string[] = [];
+            let prevBlank = false;
+            let lineNum = 0;
+            for (const rawLine of lines) {
+              const isBlank = rawLine === '';
+              if (squeezeBlank && isBlank && prevBlank) continue;
+              prevBlank = isBlank;
+
+              let formatted = rawLine;
+              if (showTabs) formatted = formatted.replace(/\t/g, '^I');
+              if (showEnds) formatted = `${formatted}$`;
+              if (numberNonBlank) {
+                if (!isBlank) {
+                  lineNum += 1;
+                  formatted = `${String(lineNum).padStart(6, ' ')}\t${formatted}`;
+                }
+              } else if (numberAll) {
+                lineNum += 1;
+                formatted = `${String(lineNum).padStart(6, ' ')}\t${formatted}`;
+              }
+              processed.push(formatted);
+            }
+            lines = processed;
+          }
+          lines.forEach((l) => pushOut(l));
+        }
+
+        if (followMode) {
+          followAbsPath = abs;
+        }
+
+        // Track key ARG clues
+        if (abs === '/etc/hosts' || abs === '/etc/network/interfaces') {
+          nextState = recordClue(nextState, 'lib-network-hosts');
+        }
+        if (abs === '/opt/library/backup.conf') {
+          nextState = recordClue(nextState, 'lib-backup-conf');
+        }
+        if (abs === '/opt/library/ecorp_relay.cred' || abs === '/var/log/wcpl-sync.log') {
+          nextState = recordClue(nextState, 'lib-ssh-creds');
+        }
+        if (abs === '/var/log/auth.log' || abs === '/var/log/syslog') {
+          nextState = recordClue(nextState, 'lib-logs');
+        }
+        if (
+          nextState.activeServer === 'BKUW300PS345672' &&
+          abs === '/root/fsociety/readme.txt'
+        ) {
+          nextState = {
+            ...nextState,
+            canonical: { ...nextState.canonical, readReadme: true },
+          };
+          nextState = recordClue(nextState, 'cs30-readme');
+        }
+        if (
+          nextState.activeServer === 'BKUW300PS345672' &&
+          abs === '/root/fsociety/fsociety00.dat'
+        ) {
+          nextState = {
+            ...nextState,
+            canonical: { ...nextState.canonical, inspectedDat: true },
+          };
+          nextState = recordClue(nextState, 'cs30-dat');
+        }
+      });
+
       if (followMode && followAbsPath) {
         let updated: GameState = {
           ...nextState,
@@ -1150,6 +1686,10 @@ function executeParsedCommand(
     }
 
     case 'chmod': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('chmod', pushOut);
+        break;
+      }
       if (parsed.args.length < 2) {
         pushOut('chmod: missing operand', 'error');
         break;
@@ -1182,10 +1722,14 @@ function executeParsedCommand(
     }
 
     case 'mkdir': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('mkdir', pushOut);
+        break;
+      }
       let recursive = false;
       const targets: string[] = [];
       for (const arg of parsed.args) {
-        if (arg === '-p') recursive = true;
+        if (arg === '-p' || arg === '--parents') recursive = true;
         else targets.push(arg);
       }
       if (targets.length === 0) {
@@ -1213,6 +1757,10 @@ function executeParsedCommand(
     }
 
     case 'nano': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('nano', pushOut);
+        break;
+      }
       const target = parsed.args[0];
       if (!target) {
         const home = effectiveHome;
@@ -1288,6 +1836,10 @@ function executeParsedCommand(
     }
 
     case 'touch': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('touch', pushOut);
+        break;
+      }
       if (parsed.args.length === 0) {
         pushOut('touch: missing file operand', 'error');
         break;
@@ -1315,14 +1867,36 @@ function executeParsedCommand(
     }
 
     case 'cp': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('cp', pushOut);
+        break;
+      }
       let recursive = false;
+      let endOfFlags = false;
+      let cpError: string | null = null;
       const operands: string[] = [];
       for (const arg of parsed.args) {
-        if (arg === '-r' || arg === '-R' || arg === '-a') {
-          recursive = true;
+        if (!endOfFlags && arg === '--') {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+          for (const ch of arg.slice(1)) {
+            if (ch === 'r' || ch === 'R' || ch === 'a') recursive = true;
+            else if (ch === 'f' || ch === 'v' || ch === 'p') continue;
+            else {
+              cpError = `cp: invalid option -- '${ch}'`;
+              break;
+            }
+          }
+          if (cpError) break;
         } else {
           operands.push(arg);
         }
+      }
+      if (cpError) {
+        pushOut(cpError, 'error');
+        break;
       }
       if (operands.length < 2) {
         pushOut('cp: missing destination file operand', 'error');
@@ -1330,7 +1904,7 @@ function executeParsedCommand(
       }
       const destArg = operands[operands.length - 1];
       const srcArgs = operands.slice(0, -1).flatMap((a) =>
-        expandWildcardArg(nextState, a, effectiveUser)
+        expandGlobPaths(root, cwd, effectiveHome, a, effectiveUser, nextState.canonical.bonusUnlocked)
       );
       const destAbs = normalizePath(cwd, destArg, effectiveHome);
       let currentRoot = root;
@@ -1377,23 +1951,45 @@ function executeParsedCommand(
     }
 
     case 'rm': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('rm', pushOut);
+        break;
+      }
       let recursive = false;
       let force = false;
+      let endOfFlags = false;
+      let rmError: string | null = null;
       const targets: string[] = [];
       for (const arg of parsed.args) {
-        if (arg.startsWith('-') && arg.length > 1) {
-          if (arg.includes('r') || arg.includes('R')) recursive = true;
-          if (arg.includes('f')) force = true;
+        if (!endOfFlags && arg === '--') {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+          for (const ch of arg.slice(1)) {
+            if (ch === 'r' || ch === 'R') recursive = true;
+            else if (ch === 'f') force = true;
+            else if (ch === 'v' || ch === 'i') continue;
+            else {
+              rmError = `rm: invalid option -- '${ch}'`;
+              break;
+            }
+          }
+          if (rmError) break;
         } else {
           targets.push(arg);
         }
+      }
+      if (rmError) {
+        pushOut(rmError, 'error');
+        break;
       }
       if (targets.length === 0) {
         pushOut('rm: missing operand', 'error');
         break;
       }
       const expandedTargets = targets.flatMap((t) =>
-        expandWildcardArg(nextState, t, effectiveUser)
+        expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, nextState.canonical.bonusUnlocked)
       );
       if (expandedTargets.some((t) => normalizePath(cwd, t, effectiveHome) === '/')) {
         pushOut(
@@ -1433,6 +2029,10 @@ function executeParsedCommand(
     }
 
     case 'ip': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('ip', pushOut);
+        break;
+      }
       const sub = parsed.args[0] ?? 'addr';
       if (sub === 'addr' || sub === 'a' || sub === 'address') {
         formatIpAddr(server).forEach((l) => pushOut(l));
@@ -1447,6 +2047,10 @@ function executeParsedCommand(
     }
 
     case 'traceroute': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('traceroute', pushOut);
+        break;
+      }
       const target = parsed.args[0];
       if (!target) {
         pushOut('Usage: traceroute <host>', 'error');
@@ -1457,6 +2061,10 @@ function executeParsedCommand(
     }
 
     case 'ssh': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('ssh', pushOut);
+        break;
+      }
       const target = parsed.args[0];
       if (!target) {
         pushOut('usage: ssh [user@]hostname', 'error');
@@ -1488,14 +2096,19 @@ function executeParsedCommand(
     }
 
     case 'su': {
-      const targetUser = parsed.args[0] === '-' ? (parsed.args[1] ?? 'root') : (parsed.args[0] ?? 'root');
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('su', pushOut);
+        break;
+      }
+      const isDash = parsed.args[0] === '-';
+      const targetUser = isDash ? (parsed.args[1] ?? 'root') : (parsed.args[0] ?? 'root');
       const targetAccount = server.users[targetUser];
       if (!targetAccount) {
         pushOut(`Unknown id: ${targetUser}`, 'error');
         break;
       }
-      // root and passwordless accounts switch immediately and land in the target user's home directory.
-      if (nextState.activeUser === 'root' || targetAccount.password === '') {
+      // root (or sudo su) and passwordless accounts switch immediately and land in the target user's home directory.
+      if (effectiveUser === 'root' || targetAccount.password === '') {
         nextState = {
           ...nextState,
           activeUser: targetUser,
@@ -1701,6 +2314,51 @@ function executeParsedCommand(
       break;
     }
 
+    case 'tinsel':
+    case 'мишура': {
+      const parsedTinsel = parseTinselCommandArgs(parsed.args);
+      if (parsedTinsel.action === 'error') {
+        pushOut(parsedTinsel.message, 'error');
+        break;
+      }
+      if (parsedTinsel.action === 'toggle') {
+        const enabled = !nextState.tinselActive;
+        const activeColor = nextState.tinselColor || 'current';
+        nextState = { ...nextState, tinselActive: enabled, tinselColor: activeColor };
+        const palette = resolveTerminalTinselPalette(activeColor, nextState.activeServer);
+        pushOut(
+          enabled
+            ? `[VISUAL] Terminal perimeter tinsel activated (${palette.label}).`
+            : '[VISUAL] Terminal perimeter tinsel deactivated.',
+          'highlight'
+        );
+        break;
+      }
+      if (parsedTinsel.action === 'off') {
+        nextState = { ...nextState, tinselActive: false };
+        pushOut('[VISUAL] Terminal perimeter tinsel deactivated.', 'highlight');
+        break;
+      }
+      if (parsedTinsel.action === 'on') {
+        const activeColor = nextState.tinselColor || 'current';
+        nextState = { ...nextState, tinselActive: true, tinselColor: activeColor };
+        const palette = resolveTerminalTinselPalette(activeColor, nextState.activeServer);
+        pushOut(`[VISUAL] Terminal perimeter tinsel activated (${palette.label}).`, 'highlight');
+        break;
+      }
+      nextState = {
+        ...nextState,
+        tinselActive: true,
+        tinselColor: parsedTinsel.color,
+      };
+      const palette = resolveTerminalTinselPalette(parsedTinsel.color, nextState.activeServer);
+      pushOut(
+        `[VISUAL] Terminal perimeter tinsel set to ${palette.label}.`,
+        'highlight'
+      );
+      break;
+    }
+
     case 'princest':
     case 'принцест':
     case 'Princest':
@@ -1884,6 +2542,10 @@ function executeParsedCommand(
     }
 
     case 'crontab': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('crontab', pushOut);
+        break;
+      }
       const flag = parsed.args[0];
       if (flag === '-l' || !flag) {
         if (nextState.activeServer === 'LIB-WEB-01') {
@@ -1902,6 +2564,10 @@ function executeParsedCommand(
     }
 
     case 'ping': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('ping', pushOut);
+        break;
+      }
       const parsedPing = parsePingArgs(parsed.args);
       if (!parsedPing.ok) {
         pushOut(parsedPing.error, 'error');
@@ -1926,6 +2592,10 @@ function executeParsedCommand(
     }
 
     case 'whois': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('whois', pushOut);
+        break;
+      }
       const domain = (parsed.args[0] ?? '').trim().toLowerCase();
       if (!domain) {
         pushOut('Usage: whois <domain>', 'error');
@@ -2082,6 +2752,309 @@ function splitCommandPipeline(raw: string): string[] {
   return parts.filter((part) => part.length > 0);
 }
 
+function executePipeStage(
+  lines: string[],
+  cmd: string,
+  args: string[]
+): { ok: true; lines: string[] } | { ok: false; error: string } {
+  if (cmd === 'cat') {
+    const numberAll = args.includes('-n') || args.includes('--number');
+    const numberNonBlank = args.includes('-b') || args.includes('--number-nonblank');
+    const squeezeBlank = args.includes('-s') || args.includes('--squeeze-blank');
+    const out: string[] = [];
+    let prevBlank = false;
+    let num = 0;
+    for (const line of lines) {
+      const clean = stripAnsi(line);
+      const isBlank = clean === '';
+      if (squeezeBlank && isBlank && prevBlank) continue;
+      prevBlank = isBlank;
+      if (numberNonBlank) {
+        if (!isBlank) {
+          num += 1;
+          out.push(`${String(num).padStart(6, ' ')}\t${line}`);
+        } else {
+          out.push(line);
+        }
+      } else if (numberAll) {
+        num += 1;
+        out.push(`${String(num).padStart(6, ' ')}\t${line}`);
+      } else {
+        out.push(line);
+      }
+    }
+    return { ok: true, lines: out };
+  }
+
+  if (cmd === 'less' || cmd === 'more') {
+    const showNums = args.includes('-N');
+    return {
+      ok: true,
+      lines: showNums
+        ? lines.map((l, idx) => `${String(idx + 1).padStart(6, ' ')}  ${l}`)
+        : lines,
+    };
+  }
+
+  if (cmd === 'head' || cmd === 'tail') {
+    let n = 10;
+    let fromStart: number | null = null;
+    let excludeLast: number | null = null;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      const setVal = (raw: string): boolean => {
+        if (cmd === 'tail' && /^\+\d+$/.test(raw)) {
+          fromStart = Math.max(1, Number(raw.slice(1)));
+          return true;
+        }
+        if (cmd === 'head' && /^-\d+$/.test(raw)) {
+          excludeLast = Number(raw.slice(1));
+          return true;
+        }
+        const parsed = Number(raw);
+        if (!Number.isInteger(parsed) || parsed < 0) return false;
+        n = parsed;
+        return true;
+      };
+      if (arg === '-n' || arg === '--lines') {
+        if (!setVal(args[i + 1] ?? '')) {
+          return { ok: false, error: `${cmd}: invalid number of lines` };
+        }
+        i += 1;
+      } else if (arg.startsWith('--lines=')) {
+        if (!setVal(arg.slice('--lines='.length))) {
+          return { ok: false, error: `${cmd}: invalid number of lines` };
+        }
+      } else if (/^-n\d+$/.test(arg)) {
+        n = Number(arg.slice(2));
+      } else if (/^-\d+$/.test(arg)) {
+        n = Number(arg.slice(1));
+      }
+    }
+    if (cmd === 'head') {
+      if (excludeLast !== null) {
+        return { ok: true, lines: lines.slice(0, Math.max(0, lines.length - excludeLast)) };
+      }
+      return { ok: true, lines: n === 0 ? [] : lines.slice(0, n) };
+    }
+    if (fromStart !== null) {
+      return { ok: true, lines: lines.slice(fromStart - 1) };
+    }
+    return { ok: true, lines: n === 0 ? [] : lines.slice(-n) };
+  }
+
+  if (cmd === 'wc') {
+    let showL = args.includes('-l') || args.includes('--lines');
+    let showW = args.includes('-w') || args.includes('--words');
+    let showC = args.includes('-c') || args.includes('-m') || args.includes('--bytes');
+    for (const arg of args) {
+      if (arg.startsWith('-') && !arg.startsWith('--')) {
+        if (arg.includes('l')) showL = true;
+        if (arg.includes('w')) showW = true;
+        if (arg.includes('c') || arg.includes('m')) showC = true;
+      }
+    }
+    if (!showL && !showW && !showC) {
+      showL = true;
+      showW = true;
+      showC = true;
+    }
+    const cleanLines = lines.map((l) => stripAnsi(l));
+    const lineCount = cleanLines.length;
+    const joined = cleanLines.join('\n');
+    const wordCount = joined.trim() === '' ? 0 : joined.trim().split(/\s+/).length;
+    const byteCount = lineCount === 0 ? 0 : joined.length + 1;
+    const cols: string[] = [];
+    if (showL) cols.push(String(lineCount));
+    if (showW) cols.push(String(wordCount));
+    if (showC) cols.push(String(byteCount));
+    if (cols.length === 1) return { ok: true, lines: [cols[0]] };
+    return { ok: true, lines: [cols.map((c) => c.padStart(6)).join(' ').trimStart()] };
+  }
+
+  if (cmd === 'sort') {
+    let reverse = false;
+    let numeric = false;
+    let unique = false;
+    let ignoreCase = false;
+    for (const arg of args) {
+      if (arg.startsWith('-') && !arg.startsWith('--')) {
+        if (arg.includes('r')) reverse = true;
+        if (arg.includes('n')) numeric = true;
+        if (arg.includes('u')) unique = true;
+        if (arg.includes('f')) ignoreCase = true;
+      }
+    }
+    let sorted = [...lines].sort((a, b) => {
+      const ca = stripAnsi(a);
+      const cb = stripAnsi(b);
+      if (numeric) {
+        const na = parseFloat(ca) || 0;
+        const nb = parseFloat(cb) || 0;
+        if (na !== nb) return na - nb;
+      }
+      const sa = ignoreCase ? ca.toLowerCase() : ca;
+      const sb = ignoreCase ? cb.toLowerCase() : cb;
+      return sa.localeCompare(sb);
+    });
+    if (unique) {
+      const seen = new Set<string>();
+      sorted = sorted.filter((l) => {
+        const k = ignoreCase ? stripAnsi(l).toLowerCase() : stripAnsi(l);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    }
+    if (reverse) sorted.reverse();
+    return { ok: true, lines: sorted };
+  }
+
+  if (cmd === 'uniq') {
+    const count = args.includes('-c');
+    const ignoreCase = args.includes('-i');
+    const dupOnly = args.includes('-d');
+    const uniqueOnly = args.includes('-u');
+    const groups: Array<{ line: string; key: string; count: number }> = [];
+    for (const line of lines) {
+      const key = ignoreCase ? stripAnsi(line).toLowerCase() : stripAnsi(line);
+      const last = groups[groups.length - 1];
+      if (last && last.key === key) {
+        last.count += 1;
+      } else {
+        groups.push({ line, key, count: 1 });
+      }
+    }
+    const filtered = groups.filter((g) => {
+      if (dupOnly) return g.count > 1;
+      if (uniqueOnly) return g.count === 1;
+      return true;
+    });
+    return {
+      ok: true,
+      lines: filtered.map((g) => (count ? `${String(g.count).padStart(7)} ${g.line}` : g.line)),
+    };
+  }
+
+  if (cmd === 'grep' || cmd === 'cpuset') {
+    const isCpuset = cmd === 'cpuset';
+    let ignoreCase = false;
+    let invert = false;
+    let countOnly = false;
+    let lineNumbers = false;
+    let extendedRegex = false;
+    let fixedStrings = false;
+    let wordMatch = false;
+    let onlyMatching = false;
+    let quiet = false;
+    let maxCount: number | null = null;
+    let beforeContext = 0;
+    let afterContext = 0;
+    const explicitPatterns: string[] = [];
+    const pos: string[] = [];
+
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (arg.startsWith('-') && arg.length > 1) {
+        if (arg === '--color' || arg.startsWith('--color=')) continue;
+        const chars = arg.slice(1);
+        for (let c = 0; c < chars.length; c += 1) {
+          const ch = chars[c];
+          if (ch === 'i') ignoreCase = true;
+          else if (ch === 'v') invert = true;
+          else if (ch === 'c') countOnly = true;
+          else if (ch === 'n') lineNumbers = true;
+          else if (ch === 'E') extendedRegex = true;
+          else if (ch === 'F') fixedStrings = true;
+          else if (ch === 'w') wordMatch = true;
+          else if (ch === 'o') onlyMatching = true;
+          else if (ch === 'q') quiet = true;
+          else if (ch === 'e') {
+            const rest = chars.slice(c + 1);
+            const pat = rest || args[i + 1];
+            if (pat !== undefined) explicitPatterns.push(pat);
+            if (!rest) i += 1;
+            break;
+          } else if (ch === 'm' || ch === 'A' || ch === 'B' || ch === 'C') {
+            const rest = chars.slice(c + 1);
+            const n = Number(rest || args[i + 1]);
+            if (!rest) i += 1;
+            if (Number.isInteger(n) && n >= 0) {
+              if (ch === 'm') maxCount = n;
+              else if (ch === 'A') afterContext = n;
+              else if (ch === 'B') beforeContext = n;
+              else {
+                beforeContext = n;
+                afterContext = n;
+              }
+            }
+            break;
+          }
+        }
+      } else {
+        pos.push(arg);
+      }
+    }
+
+    const patterns = isCpuset
+      ? ['cpuset']
+      : explicitPatterns.length > 0
+        ? explicitPatterns
+        : pos.length > 0
+          ? [pos.join(' ')]
+          : [];
+    if (patterns.length === 0) {
+      return { ok: true, lines };
+    }
+    const compiled = compileGrepRegex(patterns, {
+      ignoreCase,
+      extendedRegex,
+      fixedStrings,
+      wordMatch,
+    });
+    if (!compiled.ok) {
+      return { ok: false, error: compiled.error };
+    }
+    const regex = compiled.regex;
+    const matchedIdx = new Set<number>();
+    lines.forEach((rawLine, idx) => {
+      if (maxCount !== null && matchedIdx.size >= maxCount) return;
+      const clean = stripAnsi(rawLine);
+      regex.lastIndex = 0;
+      const hit = regex.test(clean);
+      if (invert ? !hit : hit) matchedIdx.add(idx);
+    });
+
+    if (quiet) return { ok: true, lines: [] };
+    if (countOnly) return { ok: true, lines: [String(matchedIdx.size)] };
+
+    const toEmit = new Set<number>();
+    for (const idx of matchedIdx) {
+      const start = Math.max(0, idx - beforeContext);
+      const end = Math.min(lines.length - 1, idx + afterContext);
+      for (let k = start; k <= end; k += 1) toEmit.add(k);
+    }
+
+    const out: string[] = [];
+    for (const idx of Array.from(toEmit).sort((a, b) => a - b)) {
+      const clean = stripAnsi(lines[idx]);
+      if (onlyMatching && matchedIdx.has(idx) && !invert) {
+        regex.lastIndex = 0;
+        const ms = clean.match(regex) ?? [];
+        for (const m of ms) {
+          out.push(lineNumbers ? `${idx + 1}:${m}` : m);
+        }
+      } else {
+        const sep = matchedIdx.has(idx) ? ':' : '-';
+        out.push(lineNumbers ? `${idx + 1}${sep}${lines[idx]}` : lines[idx]);
+      }
+    }
+    return { ok: true, lines: out };
+  }
+
+  return { ok: false, error: `-bash: ${cmd}: command not found` };
+}
+
 function executeCommandPipeline(state: GameState, parts: string[]): CommandResult {
   const firstResult = executeParsedCommand(state, parts[0], false);
   if (
@@ -2110,25 +3083,13 @@ function executeCommandPipeline(state: GameState, parts: string[]): CommandResul
   for (const stage of parts.slice(1)) {
     const stageParsed = parseCommand(stage);
     if (!stageParsed) continue;
-    if (stageParsed.command === 'grep' || stageParsed.command === 'cpuset') {
-      const isCpuset = stageParsed.command === 'cpuset';
-      const ignoreCase = stageParsed.args.includes('-i');
-      const invert = stageParsed.args.includes('-v');
-      const pattern = isCpuset
-        ? 'cpuset'
-        : stageParsed.args.filter((arg) => !arg.startsWith('-')).join(' ');
-      if (pattern) {
-        const needle = ignoreCase ? pattern.toLowerCase() : pattern;
-        lines = lines.filter((line) => {
-          const haystack = ignoreCase ? line.toLowerCase() : line;
-          const matched = haystack.includes(needle);
-          return invert ? !matched : matched;
-        });
-      }
-    } else {
-      extraErrorLines.push(`-bash: ${stageParsed.command}: command not found`);
+    const stageRes = executePipeStage(lines, stageParsed.command, stageParsed.args);
+    if (!stageRes.ok) {
+      extraErrorLines.push(stageRes.error);
+      lines = [];
       break;
     }
+    lines = stageRes.lines;
   }
 
   const rebuiltLines: TerminalLine[] = [

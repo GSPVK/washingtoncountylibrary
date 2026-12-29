@@ -36,6 +36,8 @@ const LEGACY_GSPVK_WHATISIT_CONTENT =
   'matrix\nfsociety\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\n';
 const LEGACY_GSPVK_WHATISIT_CONTENT_V2 =
   'matrix\nfsociety (also works in the search bar)\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\nautism\nsnow\nlights\n';
+const LEGACY_GSPVK_WHATISIT_CONTENT_V3 =
+  'matrix\nfsociety (also works in the search bar)\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\nautism\nsnow\nlights\n67\nsus\nwalter\nhastalavistababy\nprincest\n2027\nbakamitai\nzelda\nmrrobot\nну что, спать?\nзаписки нет\n';
 
 /** Renames legacy README.TXT nodes to readme.txt (and upgrades the default note text) recursively. */
 export function migrateReadmeNodes(node: VfsNode): void {
@@ -253,6 +255,8 @@ export function createInitialGameState(
     matrixActive: false,
     snowActive: false,
     garlandActive: false,
+    tinselActive: false,
+    tinselColor: 'current',
     robotArtInvocationCount: 0,
     ending: null,
     endingModalDismissed: false,
@@ -405,7 +409,11 @@ export function loadGameState(
       const legacyLists: Array<[string, string[]]> = [
         [
           'whatisit.txt',
-          [LEGACY_GSPVK_WHATISIT_CONTENT, LEGACY_GSPVK_WHATISIT_CONTENT_V2],
+          [
+            LEGACY_GSPVK_WHATISIT_CONTENT,
+            LEGACY_GSPVK_WHATISIT_CONTENT_V2,
+            LEGACY_GSPVK_WHATISIT_CONTENT_V3,
+          ],
         ],
         [
           'music.txt',
@@ -467,6 +475,11 @@ export function loadGameState(
         ...fallback.canonical,
         ...(parsed.canonical ?? {}),
       },
+      tinselActive: Boolean(parsed.tinselActive),
+      tinselColor:
+        typeof parsed.tinselColor === 'string' && parsed.tinselColor.trim()
+          ? parsed.tinselColor
+          : 'current',
       easterEggs: mergedEasterEggs,
     };
   } catch {

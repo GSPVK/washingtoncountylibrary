@@ -1,13 +1,17 @@
+import { buildStructuredHelpLines, getCommandHelpLines } from './commandHelp';
 import { getServerConfig } from './network';
 import { GameState, TerminalLine, VfsNode } from './types';
 import {
   canExecute,
   canRead,
+  expandGlobPaths,
   formatPermissions,
   getNodeWithTraversal,
   normalizePath,
   readFileContent,
 } from './vfs';
+
+export { buildStructuredHelpLines };
 
 export interface SimpleCommandOutput {
   lines: Array<{ kind: TerminalLine['kind']; text: string }>;
@@ -18,6 +22,7 @@ export interface SimpleCommandOutput {
 
 export const PUBLIC_COMMANDS_BIN_MAP: Record<string, string> = {
   help: 'help is a shell builtin',
+  man: '/usr/bin/man',
   clear: '/usr/bin/clear',
   history: 'history is a shell builtin',
   pwd: '/bin/pwd',
@@ -39,8 +44,9 @@ export const PUBLIC_COMMANDS_BIN_MAP: Record<string, string> = {
   tail: '/usr/bin/tail',
   less: '/usr/bin/less',
   more: '/bin/more',
+  wc: '/usr/bin/wc',
   mkdir: '/bin/mkdir',
-  touch: '/usr/bin/touch',
+  touch: '/bin/touch',
   cp: '/bin/cp',
   rm: '/bin/rm',
   chmod: '/bin/chmod',
@@ -63,6 +69,7 @@ export const PUBLIC_COMMANDS_BIN_MAP: Record<string, string> = {
   watch: '/usr/bin/watch',
   neofetch: '/usr/bin/neofetch',
   systemctl: '/bin/systemctl',
+  service: '/usr/sbin/service',
   journalctl: '/bin/journalctl',
   ip: '/sbin/ip',
   netstat: '/bin/netstat',
@@ -79,10 +86,33 @@ export const PUBLIC_COMMANDS_BIN_MAP: Record<string, string> = {
   su: '/bin/su',
   exit: 'exit is a shell builtin',
   logout: 'logout is a shell builtin',
+  leave: 'leave is a shell builtin',
+  reboot: '/sbin/reboot',
+  shutdown: '/sbin/shutdown',
+  poweroff: '/sbin/poweroff',
+  halt: '/sbin/halt',
+  apt: '/usr/bin/apt',
+  'apt-get': '/usr/bin/apt-get',
+  astsu: '/usr/local/sbin/astsu',
+  astu: '/usr/local/sbin/astu',
   '/dir': '/usr/local/sbin/dir',
 };
 
-export function runNeofetch(state: GameState, effectiveUser: string): SimpleCommandOutput {
+function helpOutputFor(commandName: string): SimpleCommandOutput {
+  const lines = getCommandHelpLines(commandName, 'help') ?? [
+    { kind: 'error' as const, text: `${commandName}: no help available` },
+  ];
+  return { lines };
+}
+
+export function runNeofetch(
+  state: GameState,
+  effectiveUser: string,
+  args: string[] = []
+): SimpleCommandOutput {
+  if (args.includes('-h') || args.includes('--help')) {
+    return helpOutputFor('neofetch');
+  }
   const server = getServerConfig(state.activeServer);
   const hw = server.hardware;
   if (!hw) {
@@ -234,10 +264,66 @@ export function runPsCommand(
   args: string[],
   effectiveUser: string
 ): SimpleCommandOutput {
-  const flags = args.join(' ');
-  const showAll =
-    flags.includes('aux') || flags.includes('-ef') || flags.includes('-a') || flags.includes('-e');
-  const procs = buildProcessList(state, effectiveUser);
+  if (args.includes('-h') || args.includes('--help')) {
+    return helpOutputFor('ps');
+  }
+
+  let showAll = false;
+  let filterUser: string | null = null;
+  let filterPid: number | null = null;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === 'aux' || arg === '-aux' || arg === '-ef' || arg === '-e' || arg === '-A' || arg === '-a') {
+      showAll = true;
+    } else if (arg === '-u' || arg === '-U' || arg === '--user') {
+      const val = args[i + 1];
+      if (!val) {
+        return { lines: [{ kind: 'error', text: `ps: option '${arg}' requires an argument` }] };
+      }
+      filterUser = val;
+      showAll = true;
+      i += 1;
+    } else if (arg.startsWith('--user=')) {
+      filterUser = arg.slice('--user='.length);
+      showAll = true;
+    } else if (arg.startsWith('-u') && arg.length > 2) {
+      filterUser = arg.slice(2);
+      showAll = true;
+    } else if (arg === '-p' || arg === '--pid') {
+      const val = args[i + 1];
+      const pidNum = Number(val);
+      if (!val || !Number.isInteger(pidNum)) {
+        return { lines: [{ kind: 'error', text: `ps: invalid process ID '${val ?? ''}'` }] };
+      }
+      filterPid = pidNum;
+      showAll = true;
+      i += 1;
+    } else if (arg.startsWith('-p') && arg.length > 2) {
+      const pidNum = Number(arg.slice(2));
+      if (!Number.isInteger(pidNum)) {
+        return { lines: [{ kind: 'error', text: `ps: invalid process ID '${arg.slice(2)}'` }] };
+      }
+      filterPid = pidNum;
+      showAll = true;
+    } else if (arg.startsWith('-')) {
+      for (const ch of arg.slice(1)) {
+        if ('efaxwl'.includes(ch)) {
+          showAll = true;
+        } else {
+          return { lines: [{ kind: 'error', text: `ps: unsupported option '${arg}'` }] };
+        }
+      }
+    }
+  }
+
+  let procs = buildProcessList(state, effectiveUser);
+  if (filterUser) {
+    procs = procs.filter((p) => p.user === filterUser);
+  }
+  if (filterPid !== null) {
+    procs = procs.filter((p) => p.pid === filterPid);
+  }
 
   if (showAll) {
     const lines: SimpleCommandOutput['lines'] = [
@@ -252,10 +338,12 @@ export function runPsCommand(
         text: `${p.user.padEnd(14)}${String(p.pid).padStart(6)} ${p.cpu.padStart(4)} ${p.mem.padStart(4)} ${String(p.vsz).padStart(8)} ${String(p.rss).padStart(7)} ${p.tty.padEnd(7)}${p.stat.padEnd(6)}${p.start.padEnd(7)}${p.time.padStart(5)} ${p.command}`,
       });
     }
-    lines.push({
-      kind: 'output',
-      text: `${effectiveUser.padEnd(14)}${String(4899).padStart(6)}  0.0  0.1    15220    1840 pts/0  R+     02:01   0:00 ps ${args.join(' ')}`,
-    });
+    if ((!filterUser || filterUser === effectiveUser) && filterPid === null) {
+      lines.push({
+        kind: 'output',
+        text: `${effectiveUser.padEnd(14)}${String(4899).padStart(6)}  0.0  0.1    15220    1840 pts/0  R+     02:01   0:00 ps ${args.join(' ')}`,
+      });
+    }
     return { lines };
   }
 
@@ -317,7 +405,10 @@ export function runTopCommand(state: GameState, effectiveUser: string): SimpleCo
 }
 
 export function runDfCommand(state: GameState, args: string[]): SimpleCommandOutput {
-  const human = args.includes('-h');
+  if (args.includes('--help')) {
+    return helpOutputFor('df');
+  }
+  const human = args.includes('-h') || args.includes('--human-readable');
   const hw = getServerConfig(state.activeServer).hardware;
   const dev = hw?.diskDevice ?? '/dev/sda1';
   const totalG = hw?.diskTotalGiB ?? 20.0;
@@ -352,7 +443,10 @@ export function runDfCommand(state: GameState, args: string[]): SimpleCommandOut
 }
 
 export function runFreeCommand(state: GameState, args: string[]): SimpleCommandOutput {
-  const human = args.includes('-h');
+  if (args.includes('--help')) {
+    return helpOutputFor('free');
+  }
+  const human = args.includes('-h') || args.includes('--human');
   const inMiB = args.includes('-m');
   const hw = getServerConfig(state.activeServer).hardware;
   const totalM = hw?.memoryTotalMiB ?? 1024;
@@ -407,54 +501,147 @@ export function runDuCommand(
   effectiveUser: string,
   effectiveHome: string
 ): SimpleCommandOutput {
+  if (args.includes('--help')) {
+    return helpOutputFor('du');
+  }
+
   let human = false;
   let summarize = false;
+  let includeAllFiles = false;
+  let showTotal = false;
+  let maxDepth: number | null = null;
+  let endOfFlags = false;
   const targets: string[] = [];
 
-  for (const arg of args) {
-    if (arg.startsWith('-') && arg.length > 1) {
-      if (arg.includes('h')) human = true;
-      if (arg.includes('s')) summarize = true;
-    } else {
-      targets.push(arg);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!endOfFlags && arg === '--') {
+      endOfFlags = true;
+      continue;
     }
+    if (!endOfFlags && arg === '--human-readable') {
+      human = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--summarize') {
+      summarize = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--all') {
+      includeAllFiles = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--total') {
+      showTotal = true;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('--max-depth=')) {
+      const n = Number(arg.slice('--max-depth='.length));
+      if (!Number.isInteger(n) || n < 0) {
+        return { lines: [{ kind: 'error', text: `du: invalid maximum depth '${arg.slice('--max-depth='.length)}'` }] };
+      }
+      maxDepth = n;
+      continue;
+    }
+    if (!endOfFlags && (arg === '-d' || arg === '--max-depth')) {
+      const val = args[i + 1];
+      const n = Number(val);
+      if (val === undefined || !Number.isInteger(n) || n < 0) {
+        return { lines: [{ kind: 'error', text: `du: invalid maximum depth '${val ?? ''}'` }] };
+      }
+      maxDepth = n;
+      i += 1;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+      if (arg.startsWith('--')) {
+        return { lines: [{ kind: 'error', text: `du: unrecognized option '${arg}'` }] };
+      }
+      const chars = arg.slice(1);
+      for (let c = 0; c < chars.length; c += 1) {
+        const ch = chars[c];
+        if (ch === 'h') human = true;
+        else if (ch === 's') summarize = true;
+        else if (ch === 'a') includeAllFiles = true;
+        else if (ch === 'c') showTotal = true;
+        else if (ch === 'd') {
+          const rest = chars.slice(c + 1);
+          const val = rest || args[i + 1];
+          const n = Number(val);
+          if (!val || !Number.isInteger(n) || n < 0) {
+            return { lines: [{ kind: 'error', text: `du: invalid maximum depth '${val ?? ''}'` }] };
+          }
+          if (!rest) i += 1;
+          maxDepth = n;
+          break;
+        } else {
+          return { lines: [{ kind: 'error', text: `du: invalid option -- '${ch}'` }] };
+        }
+      }
+      continue;
+    }
+    targets.push(arg);
   }
 
   const root = state.filesystems[state.activeServer];
   const cwd = state.cwdByServer[state.activeServer];
-  const paths = targets.length > 0 ? targets : ['.'];
+  const expandedTargets =
+    targets.length > 0
+      ? targets.flatMap((t) =>
+          expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, state.canonical.bonusUnlocked)
+        )
+      : ['.'];
   const lines: SimpleCommandOutput['lines'] = [];
+
+  const formatSize = (bytes: number) =>
+    human ? formatBytesHuman(bytes) : String(Math.ceil(bytes / 1024));
 
   const computeSize = (
     node: VfsNode,
     absPath: string,
-    emitDirs: boolean
+    depth: number,
+    displayTarget: string
   ): number => {
     if (node.type === 'file') {
-      return Math.max(1, node.content?.length ?? node.size ?? 0);
+      const fileSize = Math.max(1, node.content?.length ?? node.size ?? 0);
+      if (depth === 0 || (includeAllFiles && !summarize && (maxDepth === null || depth <= maxDepth))) {
+        lines.push({ kind: 'output', text: `${formatSize(fileSize).padEnd(8)}${displayTarget}` });
+      }
+      return fileSize;
     }
+
     if (!canRead(node, effectiveUser) || !canExecute(node, effectiveUser)) {
       lines.push({ kind: 'error', text: `du: cannot read directory '${absPath}': Permission denied` });
       return 4096;
     }
+
     let total = 4096;
-    for (const [childName, child] of Object.entries(node.children ?? {})) {
+    for (const [childName, child] of Object.entries(node.children ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
       if (child.hiddenUntilUnlocked && !state.canonical.bonusUnlocked) continue;
-      const childPath = absPath === '/' ? `/${childName}` : `${absPath}/${childName}`;
+      const childAbs = absPath === '/' ? `/${childName}` : `${absPath}/${childName}`;
+      const childDisplay =
+        displayTarget === '/' ? `/${childName}` : `${displayTarget.replace(/\/+$/, '')}/${childName}`;
       if (child.type === 'dir') {
-        total += computeSize(child, childPath, emitDirs);
+        total += computeSize(child, childAbs, depth + 1, childDisplay);
       } else {
-        total += child.content?.length ?? child.size ?? 0;
+        const fSize = child.content?.length ?? child.size ?? 0;
+        total += fSize;
+        if (includeAllFiles && !summarize && (maxDepth === null || depth + 1 <= maxDepth)) {
+          lines.push({ kind: 'output', text: `${formatSize(fSize).padEnd(8)}${childDisplay}` });
+        }
       }
     }
-    if (emitDirs) {
-      const displaySize = human ? formatBytesHuman(total) : String(Math.ceil(total / 1024));
-      lines.push({ kind: 'output', text: `${displaySize.padEnd(8)}${absPath}` });
+
+    const withinDepth = maxDepth === null || depth <= maxDepth;
+    const shouldEmitDir = depth === 0 || (!summarize && withinDepth);
+    if (shouldEmitDir) {
+      lines.push({ kind: 'output', text: `${formatSize(total).padEnd(8)}${displayTarget}` });
     }
     return total;
   };
 
-  for (const target of paths) {
+  let grandTotal = 0;
+  for (const target of expandedTargets) {
     const abs = normalizePath(cwd, target, effectiveHome);
     const lookup = getNodeWithTraversal(root, abs, effectiveUser, state.canonical.bonusUnlocked);
     if (lookup.error === 'EACCES') {
@@ -465,17 +652,20 @@ export function runDuCommand(
       lines.push({ kind: 'error', text: `du: cannot access '${target}': No such file or directory` });
       continue;
     }
-    const size = computeSize(lookup.node, abs, !summarize && lookup.node.type === 'dir');
-    if (summarize || lookup.node.type === 'file') {
-      const displaySize = human ? formatBytesHuman(size) : String(Math.ceil(size / 1024));
-      lines.push({ kind: 'output', text: `${displaySize.padEnd(8)}${target}` });
-    }
+    grandTotal += computeSize(lookup.node, abs, 0, target);
+  }
+
+  if (showTotal) {
+    lines.push({ kind: 'output', text: `${formatSize(grandTotal).padEnd(8)}total` });
   }
 
   return { lines };
 }
 
-export function runUptimeCommand(state: GameState): SimpleCommandOutput {
+export function runUptimeCommand(state: GameState, args: string[] = []): SimpleCommandOutput {
+  if (args.includes('-h') || args.includes('--help')) {
+    return helpOutputFor('uptime');
+  }
   const hw = getServerConfig(state.activeServer).hardware;
   const hhmmss = new Date().toTimeString().slice(0, 8);
   const load = hw?.loadAverage ?? ['0.04', '0.08', '0.05'];
@@ -492,8 +682,12 @@ export function runUptimeCommand(state: GameState): SimpleCommandOutput {
 export function runWhoOrWCommand(
   state: GameState,
   cmd: 'who' | 'w',
-  effectiveUser: string
+  effectiveUser: string,
+  args: string[] = []
 ): SimpleCommandOutput {
+  if (args.includes('-h') || args.includes('--help')) {
+    return helpOutputFor(cmd);
+  }
   const remoteIp =
     state.activeServer === 'LIB-WEB-01' ? '10.12.4.1' : '10.30.0.18';
   const now = new Date();
@@ -538,6 +732,9 @@ export function runEnvCommand(
   effectiveUser: string,
   effectiveHome: string
 ): SimpleCommandOutput {
+  if (args.includes('-h') || args.includes('--help')) {
+    return helpOutputFor(cmd);
+  }
   const server = getServerConfig(state.activeServer);
   const envMap: Record<string, string> = {
     USER: effectiveUser,
@@ -570,11 +767,19 @@ export function runEnvCommand(
 }
 
 export function runWhichCommand(args: string[]): SimpleCommandOutput {
-  if (args.length === 0) {
-    return { lines: [{ kind: 'error', text: 'usage: which <command>' }] };
+  if (args.includes('-h') || args.includes('--help')) {
+    return helpOutputFor('which');
+  }
+  const targets = args.filter((a) => a !== '-a');
+  if (targets.length === 0) {
+    return { lines: [{ kind: 'error', text: 'usage: which [-a] <command>' }] };
   }
   const lines: SimpleCommandOutput['lines'] = [];
-  for (const cmd of args) {
+  for (const cmd of targets) {
+    if (cmd.startsWith('-')) {
+      lines.push({ kind: 'error', text: `which: invalid option '${cmd}'` });
+      continue;
+    }
     const resolved = PUBLIC_COMMANDS_BIN_MAP[cmd];
     if (resolved) {
       lines.push({ kind: 'output', text: resolved });
@@ -594,16 +799,62 @@ export function runFileCommand(
   effectiveUser: string,
   effectiveHome: string
 ): SimpleCommandOutput {
-  if (args.length === 0) {
-    return { lines: [{ kind: 'error', text: 'Usage: file <path>' }] };
+  let brief = false;
+  let mime = false;
+  let endOfFlags = false;
+  const targets: string[] = [];
+
+  for (const arg of args) {
+    if (!endOfFlags && arg === '--') {
+      endOfFlags = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === '-h' || arg === '--help')) {
+      return helpOutputFor('file');
+    }
+    if (!endOfFlags && (arg === '-b' || arg === '--brief')) {
+      brief = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === '-i' || arg === '--mime' || arg === '--mime-type')) {
+      mime = true;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+      if (arg.startsWith('--')) {
+        return { lines: [{ kind: 'error', text: `file: unrecognized option '${arg}'` }] };
+      }
+      for (const ch of arg.slice(1)) {
+        if (ch === 'b') brief = true;
+        else if (ch === 'i') mime = true;
+        else if (ch === 'L' || ch === 's' || ch === 'z') continue;
+        else {
+          return { lines: [{ kind: 'error', text: `file: invalid option -- '${ch}'` }] };
+        }
+      }
+      continue;
+    }
+    targets.push(arg);
   }
+
+  if (targets.length === 0) {
+    return { lines: [{ kind: 'error', text: 'Usage: file [-bi] <path...>' }] };
+  }
+
   const root = state.filesystems[state.activeServer];
   const cwd = state.cwdByServer[state.activeServer];
+  const expandedTargets = targets.flatMap((t) =>
+    expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, state.canonical.bonusUnlocked)
+  );
   const lines: SimpleCommandOutput['lines'] = [];
 
-  for (const target of args) {
+  for (const target of expandedTargets) {
     const abs = normalizePath(cwd, target, effectiveHome);
     const lookup = getNodeWithTraversal(root, abs, effectiveUser, state.canonical.bonusUnlocked);
+    const emitResult = (desc: string) => {
+      lines.push({ kind: 'output', text: brief ? desc : `${target}: ${desc}` });
+    };
+
     if (lookup.error === 'EACCES') {
       lines.push({ kind: 'error', text: `${target}: cannot open (${target}): Permission denied` });
       continue;
@@ -613,7 +864,7 @@ export function runFileCommand(
       continue;
     }
     if (lookup.node.type === 'dir') {
-      lines.push({ kind: 'output', text: `${target}: directory` });
+      emitResult(mime ? 'inode/directory; charset=binary' : 'directory');
       continue;
     }
     if (!canRead(lookup.node, effectiveUser)) {
@@ -622,15 +873,21 @@ export function runFileCommand(
     }
     const content = lookup.node.content ?? '';
     if (content.length === 0) {
-      lines.push({ kind: 'output', text: `${target}: empty` });
+      emitResult(mime ? 'inode/x-empty; charset=binary' : 'empty');
+    } else if (mime) {
+      if (target.endsWith('.html')) {
+        emitResult('text/html; charset=us-ascii');
+      } else {
+        emitResult('text/plain; charset=us-ascii');
+      }
     } else if (target.endsWith('.dat')) {
-      lines.push({ kind: 'output', text: `${target}: ASCII text, structured payload header` });
+      emitResult('ASCII text, structured payload header');
     } else if (target.endsWith('.html')) {
-      lines.push({ kind: 'output', text: `${target}: HTML document, ASCII text` });
+      emitResult('HTML document, ASCII text');
     } else if (target.endsWith('.service')) {
-      lines.push({ kind: 'output', text: `${target}: systemd unit configuration, ASCII text` });
+      emitResult('systemd unit configuration, ASCII text');
     } else {
-      lines.push({ kind: 'output', text: `${target}: ASCII text` });
+      emitResult('ASCII text');
     }
   }
   return { lines };
@@ -642,15 +899,63 @@ export function runStatCommand(
   effectiveUser: string,
   effectiveHome: string
 ): SimpleCommandOutput {
-  if (args.length === 0) {
+  let customFormat: string | null = null;
+  let fsMode = false;
+  let endOfFlags = false;
+  const targets: string[] = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!endOfFlags && arg === '--') {
+      endOfFlags = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === '-h' || arg === '--help')) {
+      return helpOutputFor('stat');
+    }
+    if (!endOfFlags && (arg === '-f' || arg === '--file-system')) {
+      fsMode = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === '-c' || arg === '--format')) {
+      const val = args[i + 1];
+      if (!val) {
+        return { lines: [{ kind: 'error', text: `stat: option '${arg}' requires an argument` }] };
+      }
+      customFormat = val;
+      i += 1;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('--format=')) {
+      customFormat = arg.slice('--format='.length);
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('-c') && arg.length > 2) {
+      customFormat = arg.slice(2);
+      continue;
+    }
+    if (!endOfFlags && (arg === '-L' || arg === '--dereference')) {
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+      return { lines: [{ kind: 'error', text: `stat: invalid option '${arg}'` }] };
+    }
+    targets.push(arg);
+  }
+
+  if (targets.length === 0) {
     return { lines: [{ kind: 'error', text: 'stat: missing operand' }] };
   }
+
   const server = getServerConfig(state.activeServer);
   const root = state.filesystems[state.activeServer];
   const cwd = state.cwdByServer[state.activeServer];
+  const expandedTargets = targets.flatMap((t) =>
+    expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, state.canonical.bonusUnlocked)
+  );
   const lines: SimpleCommandOutput['lines'] = [];
 
-  for (const target of args) {
+  for (const target of expandedTargets) {
     const abs = normalizePath(cwd, target, effectiveHome);
     const lookup = getNodeWithTraversal(root, abs, effectiveUser, state.canonical.bonusUnlocked);
     if (lookup.error === 'EACCES') {
@@ -666,8 +971,32 @@ export function runStatCommand(
     const blocks = Math.max(8, Math.ceil(size / 512));
     const kindLabel = node.type === 'dir' ? 'directory' : node.content === '' ? 'regular empty file' : 'regular file';
     const octalMode = node.mode.toString(8).padStart(4, '0');
+    const shortOctal = node.mode.toString(8);
     const perms = formatPermissions(node);
     const uid = server.users[node.owner]?.uid ?? 1000;
+
+    if (fsMode) {
+      lines.push({ kind: 'output', text: `  File: "${target}"` });
+      lines.push({ kind: 'output', text: `    ID: 80100000000 Namelen: 255     Type: ext2/ext3` });
+      lines.push({ kind: 'output', text: `Block size: 4096       Fundamental block size: 4096` });
+      continue;
+    }
+
+    if (customFormat !== null) {
+      const formatted = customFormat
+        .replace(/%a/g, shortOctal)
+        .replace(/%A/g, perms)
+        .replace(/%n/g, target)
+        .replace(/%s/g, String(size))
+        .replace(/%U/g, node.owner)
+        .replace(/%G/g, node.group)
+        .replace(/%u/g, String(uid))
+        .replace(/%g/g, String(uid))
+        .replace(/%F/g, kindLabel)
+        .replace(/%y/g, `${node.modifiedAt}:00`);
+      lines.push({ kind: 'output', text: formatted });
+      continue;
+    }
 
     lines.push({ kind: 'output', text: `  File: ${target}` });
     lines.push({
@@ -680,6 +1009,110 @@ export function runStatCommand(
     });
     lines.push({ kind: 'output', text: `Modify: ${node.modifiedAt}:00` });
   }
+  return { lines };
+}
+
+export function runWcCommand(
+  state: GameState,
+  args: string[],
+  effectiveUser: string,
+  effectiveHome: string
+): SimpleCommandOutput {
+  let showLines = false;
+  let showWords = false;
+  let showBytes = false;
+  let endOfFlags = false;
+  const targets: string[] = [];
+
+  for (const arg of args) {
+    if (!endOfFlags && arg === '--') {
+      endOfFlags = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === '-h' || arg === '--help')) {
+      return helpOutputFor('wc');
+    }
+    if (!endOfFlags && arg === '--lines') {
+      showLines = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--words') {
+      showWords = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === '--bytes' || arg === '--chars')) {
+      showBytes = true;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+      if (arg.startsWith('--')) {
+        return { lines: [{ kind: 'error', text: `wc: unrecognized option '${arg}'` }] };
+      }
+      for (const ch of arg.slice(1)) {
+        if (ch === 'l') showLines = true;
+        else if (ch === 'w') showWords = true;
+        else if (ch === 'c' || ch === 'm') showBytes = true;
+        else {
+          return { lines: [{ kind: 'error', text: `wc: invalid option -- '${ch}'` }] };
+        }
+      }
+      continue;
+    }
+    targets.push(arg);
+  }
+
+  if (!showLines && !showWords && !showBytes) {
+    showLines = true;
+    showWords = true;
+    showBytes = true;
+  }
+
+  if (targets.length === 0) {
+    return { lines: [{ kind: 'error', text: 'Usage: wc [-lwc] <file...> (or pipe via | wc -l)' }] };
+  }
+
+  const root = state.filesystems[state.activeServer];
+  const cwd = state.cwdByServer[state.activeServer];
+  const expandedTargets = targets.flatMap((t) =>
+    expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, state.canonical.bonusUnlocked)
+  );
+
+  const lines: SimpleCommandOutput['lines'] = [];
+  let totalLines = 0;
+  let totalWords = 0;
+  let totalBytes = 0;
+  let fileCount = 0;
+
+  const formatRow = (l: number, w: number, c: number, label: string) => {
+    const parts: string[] = [];
+    if (showLines) parts.push(String(l).padStart(6));
+    if (showWords) parts.push(String(w).padStart(6));
+    if (showBytes) parts.push(String(c).padStart(6));
+    return `${parts.join(' ')} ${label}`.trimStart();
+  };
+
+  for (const target of expandedTargets) {
+    const abs = normalizePath(cwd, target, effectiveHome);
+    const res = readFileContent(root, abs, effectiveUser, state.canonical.bonusUnlocked, 'wc');
+    if (!res.ok) {
+      lines.push({ kind: 'error', text: res.error });
+      continue;
+    }
+    const content = res.content;
+    const lineCount = content === '' ? 0 : content.replace(/\n$/, '').split('\n').length;
+    const wordCount = content.trim() === '' ? 0 : content.trim().split(/\s+/).length;
+    const byteCount = content.length;
+    totalLines += lineCount;
+    totalWords += wordCount;
+    totalBytes += byteCount;
+    fileCount += 1;
+    lines.push({ kind: 'output', text: formatRow(lineCount, wordCount, byteCount, target) });
+  }
+
+  if (fileCount > 1) {
+    lines.push({ kind: 'output', text: formatRow(totalLines, totalWords, totalBytes, 'total') });
+  }
+
   return { lines };
 }
 
@@ -697,16 +1130,29 @@ export function runFindCommand(
   effectiveUser: string,
   effectiveHome: string
 ): SimpleCommandOutput {
-  let startTarget = '.';
+  if (args.includes('--help') || (args.length === 1 && args[0] === '-h')) {
+    return helpOutputFor('find');
+  }
+
+  const startTargets: string[] = [];
   let namePattern: string | null = null;
   let caseInsensitive = false;
   let typeFilter: 'f' | 'd' | null = null;
+  let maxDepth: number | null = null;
+  let minDepth: number | null = null;
+  let permFilter: number | null = null;
+  let userFilter: string | null = null;
+  let emptyOnly = false;
 
   let i = 0;
-  if (args[0] && !args[0].startsWith('-')) {
-    startTarget = args[0];
-    i = 1;
+  while (i < args.length && !args[i].startsWith('-')) {
+    startTargets.push(args[i]);
+    i += 1;
   }
+  if (startTargets.length === 0) {
+    startTargets.push('.');
+  }
+
   for (; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-name' || arg === '-iname') {
@@ -724,6 +1170,40 @@ export function runFindCommand(
       }
       typeFilter = val;
       i += 1;
+    } else if (arg === '-maxdepth') {
+      const val = args[i + 1];
+      const n = Number(val);
+      if (val === undefined || !Number.isInteger(n) || n < 0) {
+        return { lines: [{ kind: 'error', text: `find: invalid argument '${val ?? ''}' to '-maxdepth'` }] };
+      }
+      maxDepth = n;
+      i += 1;
+    } else if (arg === '-mindepth') {
+      const val = args[i + 1];
+      const n = Number(val);
+      if (val === undefined || !Number.isInteger(n) || n < 0) {
+        return { lines: [{ kind: 'error', text: `find: invalid argument '${val ?? ''}' to '-mindepth'` }] };
+      }
+      minDepth = n;
+      i += 1;
+    } else if (arg === '-perm') {
+      const val = args[i + 1];
+      if (!val || !/^[0-7]{3,4}$/.test(val)) {
+        return { lines: [{ kind: 'error', text: `find: invalid mode '${val ?? ''}'` }] };
+      }
+      permFilter = parseInt(val, 8) & 0o777;
+      i += 1;
+    } else if (arg === '-user') {
+      const val = args[i + 1];
+      if (!val) {
+        return { lines: [{ kind: 'error', text: "find: missing argument to '-user'" }] };
+      }
+      userFilter = val;
+      i += 1;
+    } else if (arg === '-empty') {
+      emptyOnly = true;
+    } else if (arg === '-print') {
+      // default behavior
     } else {
       return { lines: [{ kind: 'error', text: `find: unknown predicate '${arg}'` }] };
     }
@@ -731,45 +1211,59 @@ export function runFindCommand(
 
   const root = state.filesystems[state.activeServer];
   const cwd = state.cwdByServer[state.activeServer];
-  const startAbs = normalizePath(cwd, startTarget, effectiveHome);
-  const startLookup = getNodeWithTraversal(root, startAbs, effectiveUser, state.canonical.bonusUnlocked);
-
-  if (startLookup.error === 'EACCES') {
-    return { lines: [{ kind: 'error', text: `find: '${startTarget}': Permission denied` }] };
-  }
-  if (startLookup.error === 'ENOENT' || !startLookup.node) {
-    return { lines: [{ kind: 'error', text: `find: '${startTarget}': No such file or directory` }] };
-  }
-
   const nameRe = namePattern ? globToRegex(namePattern, caseInsensitive) : null;
   const lines: SimpleCommandOutput['lines'] = [];
 
-  function walk(node: VfsNode, displayPath: string, nodeName: string) {
-    const typeMatches =
-      !typeFilter ||
-      (typeFilter === 'f' && node.type === 'file') ||
-      (typeFilter === 'd' && node.type === 'dir');
-    const nameMatches = !nameRe || nameRe.test(nodeName);
-    if (typeMatches && nameMatches) {
-      lines.push({ kind: 'output', text: displayPath });
+  for (const startTarget of startTargets) {
+    const startAbs = normalizePath(cwd, startTarget, effectiveHome);
+    const startLookup = getNodeWithTraversal(root, startAbs, effectiveUser, state.canonical.bonusUnlocked);
+
+    if (startLookup.error === 'EACCES') {
+      lines.push({ kind: 'error', text: `find: '${startTarget}': Permission denied` });
+      continue;
+    }
+    if (startLookup.error === 'ENOENT' || !startLookup.node) {
+      lines.push({ kind: 'error', text: `find: '${startTarget}': No such file or directory` });
+      continue;
     }
 
-    if (node.type === 'dir') {
-      if (!canRead(node, effectiveUser) || !canExecute(node, effectiveUser)) {
-        lines.push({ kind: 'error', text: `find: '${displayPath}': Permission denied` });
-        return;
+    const walk = (node: VfsNode, displayPath: string, nodeName: string, depth: number) => {
+      const depthAllowed = minDepth === null || depth >= minDepth;
+      const typeMatches =
+        !typeFilter ||
+        (typeFilter === 'f' && node.type === 'file') ||
+        (typeFilter === 'd' && node.type === 'dir');
+      const nameMatches = !nameRe || nameRe.test(nodeName);
+      const permMatches = permFilter === null || (node.mode & 0o777) === permFilter;
+      const userMatches = userFilter === null || node.owner === userFilter;
+      const emptyMatches =
+        !emptyOnly ||
+        (node.type === 'file'
+          ? (node.content ?? '').length === 0
+          : Object.keys(node.children ?? {}).length === 0);
+
+      if (depthAllowed && typeMatches && nameMatches && permMatches && userMatches && emptyMatches) {
+        lines.push({ kind: 'output', text: displayPath });
       }
-      const keys = Object.keys(node.children ?? {}).sort((a, b) => a.localeCompare(b));
-      for (const k of keys) {
-        const child = node.children![k];
-        if (child.hiddenUntilUnlocked && !state.canonical.bonusUnlocked) continue;
-        const nextDisplay = displayPath === '/' ? `/${k}` : `${displayPath.replace(/\/+$/, '')}/${k}`;
-        walk(child, nextDisplay, k);
+
+      if (node.type === 'dir' && (maxDepth === null || depth < maxDepth)) {
+        if (!canRead(node, effectiveUser) || !canExecute(node, effectiveUser)) {
+          lines.push({ kind: 'error', text: `find: '${displayPath}': Permission denied` });
+          return;
+        }
+        const keys = Object.keys(node.children ?? {}).sort((a, b) => a.localeCompare(b));
+        for (const k of keys) {
+          const child = node.children![k];
+          if (child.hiddenUntilUnlocked && !state.canonical.bonusUnlocked) continue;
+          const nextDisplay = displayPath === '/' ? `/${k}` : `${displayPath.replace(/\/+$/, '')}/${k}`;
+          walk(child, nextDisplay, k, depth + 1);
+        }
       }
-    }
+    };
+
+    walk(startLookup.node, startAbs, startLookup.node.name, 0);
   }
 
-  walk(startLookup.node, startAbs, startLookup.node.name);
   return { lines };
 }
 
@@ -803,80 +1297,318 @@ function trackFileInspectionClues(
   }
 }
 
+export function compileGrepRegex(
+  patterns: string[],
+  options: { ignoreCase: boolean; extendedRegex: boolean; fixedStrings: boolean; wordMatch: boolean }
+): { ok: true; regex: RegExp } | { ok: false; error: string } {
+  try {
+    const parts = patterns.map((rawPat) => {
+      let source = options.fixedStrings || !options.extendedRegex
+        ? rawPat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        : rawPat;
+      if (!options.fixedStrings && !options.extendedRegex) {
+        // Basic grep still recognizes unescaped . * ^ $ when user deliberately passes regex anchors;
+        // Wait: preserve literal behavior unless -E or anchors? Actually standard simple pattern escaping
+        // broke simple strings if not careful; keep literal for default unless -E, except if user passed -E!
+        source = rawPat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      }
+      if (options.wordMatch) {
+        source = `\\b(?:${source})\\b`;
+      }
+      return `(?:${source})`;
+    });
+    const combined = parts.join('|');
+    const regex = new RegExp(combined, options.ignoreCase ? 'gi' : 'g');
+    return { ok: true, regex };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `grep: invalid regular expression (${err instanceof Error ? err.message : 'syntax error'})`,
+    };
+  }
+}
+
 export function runGrepCommand(
   state: GameState,
   args: string[],
   effectiveUser: string,
   effectiveHome: string
 ): SimpleCommandOutput {
+  if (args.includes('--help')) {
+    return helpOutputFor('grep');
+  }
+
   let ignoreCase = false;
   let lineNumbers = false;
   let recursive = false;
   let countOnly = false;
   let invert = false;
+  let extendedRegex = false;
+  let fixedStrings = false;
+  let wordMatch = false;
+  let filesWithMatches = false;
+  let forceFilename: boolean | null = null;
+  let onlyMatching = false;
+  let quiet = false;
+  let maxCount: number | null = null;
+  let beforeContext = 0;
+  let afterContext = 0;
+  const explicitPatterns: string[] = [];
   const positional: string[] = [];
+  let endOfFlags = false;
 
-  for (const arg of args) {
-    if (arg.startsWith('-') && arg.length > 1) {
-      if (arg.includes('i')) ignoreCase = true;
-      if (arg.includes('n')) lineNumbers = true;
-      if (arg.includes('r') || arg.includes('R')) recursive = true;
-      if (arg.includes('c')) countOnly = true;
-      if (arg.includes('v')) invert = true;
-    } else {
-      positional.push(arg);
+  const parseIntArg = (flag: string, raw: string | undefined): number | null => {
+    const n = Number(raw);
+    if (raw === undefined || !Number.isInteger(n) || n < 0) return null;
+    return n;
+  };
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!endOfFlags && arg === '--') {
+      endOfFlags = true;
+      continue;
     }
+    if (!endOfFlags && (arg === '--color' || arg.startsWith('--color='))) {
+      continue;
+    }
+    if (!endOfFlags && arg === '--extended-regexp') {
+      extendedRegex = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--fixed-strings') {
+      fixedStrings = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--ignore-case') {
+      ignoreCase = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--line-number') {
+      lineNumbers = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--invert-match') {
+      invert = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--recursive') {
+      recursive = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--count') {
+      countOnly = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--word-regexp') {
+      wordMatch = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--files-with-matches') {
+      filesWithMatches = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--no-filename') {
+      forceFilename = false;
+      continue;
+    }
+    if (!endOfFlags && arg === '--with-filename') {
+      forceFilename = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--only-matching') {
+      onlyMatching = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === '--quiet' || arg === '--silent')) {
+      quiet = true;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('--regexp=')) {
+      explicitPatterns.push(arg.slice('--regexp='.length));
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('--max-count=')) {
+      const n = parseIntArg(arg, arg.slice('--max-count='.length));
+      if (n === null) {
+        return { lines: [{ kind: 'error', text: `grep: invalid max count '${arg.slice('--max-count='.length)}'` }] };
+      }
+      maxCount = n;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+      if (arg.startsWith('--')) {
+        return { lines: [{ kind: 'error', text: `grep: unrecognized option '${arg}'` }] };
+      }
+      const chars = arg.slice(1);
+      for (let c = 0; c < chars.length; c += 1) {
+        const ch = chars[c];
+        if (ch === 'i') ignoreCase = true;
+        else if (ch === 'n') lineNumbers = true;
+        else if (ch === 'r' || ch === 'R') recursive = true;
+        else if (ch === 'c') countOnly = true;
+        else if (ch === 'v') invert = true;
+        else if (ch === 'E') extendedRegex = true;
+        else if (ch === 'F') fixedStrings = true;
+        else if (ch === 'w') wordMatch = true;
+        else if (ch === 'l') filesWithMatches = true;
+        else if (ch === 'h') forceFilename = false;
+        else if (ch === 'H') forceFilename = true;
+        else if (ch === 'o') onlyMatching = true;
+        else if (ch === 'q') quiet = true;
+        else if (ch === 'e') {
+          const rest = chars.slice(c + 1);
+          const pat = rest || args[i + 1];
+          if (pat === undefined) {
+            return { lines: [{ kind: 'error', text: "grep: option requires an argument -- 'e'" }] };
+          }
+          if (!rest) i += 1;
+          explicitPatterns.push(pat);
+          break;
+        } else if (ch === 'm' || ch === 'A' || ch === 'B' || ch === 'C') {
+          const rest = chars.slice(c + 1);
+          const rawVal = rest || args[i + 1];
+          const n = parseIntArg(`-${ch}`, rawVal);
+          if (n === null) {
+            return { lines: [{ kind: 'error', text: `grep: invalid numeric argument '${rawVal ?? ''}' for '-${ch}'` }] };
+          }
+          if (!rest) i += 1;
+          if (ch === 'm') maxCount = n;
+          else if (ch === 'A') afterContext = n;
+          else if (ch === 'B') beforeContext = n;
+          else {
+            beforeContext = n;
+            afterContext = n;
+          }
+          break;
+        } else {
+          return { lines: [{ kind: 'error', text: `grep: invalid option -- '${ch}'` }] };
+        }
+      }
+      continue;
+    }
+    positional.push(arg);
   }
 
-  if (positional.length < 2) {
+  let patterns: string[] = [...explicitPatterns];
+  let targets: string[] = [...positional];
+  if (patterns.length === 0) {
+    if (targets.length === 0) {
+      return { lines: [{ kind: 'error', text: 'Usage: grep [-inrcvwEloq] [-e pat] <pattern> <file...>' }] };
+    }
+    patterns = [targets[0]];
+    targets = targets.slice(1);
+  }
+
+  if (targets.length === 0) {
     return {
-      lines: [{ kind: 'error', text: 'Usage: grep [-inrcv] <pattern> <file...>' }],
+      lines: [{ kind: 'error', text: 'grep: missing file operand (use `cmd | grep ...` for piped input)' }],
     };
   }
 
-  const [pattern, ...targets] = positional;
+  const compiled = compileGrepRegex(patterns, {
+    ignoreCase,
+    extendedRegex,
+    fixedStrings,
+    wordMatch,
+  });
+  if (!compiled.ok) {
+    return { lines: [{ kind: 'error', text: compiled.error }] };
+  }
+  const matchRe = compiled.regex;
+
   const root = state.filesystems[state.activeServer];
   const cwd = state.cwdByServer[state.activeServer];
+  const expandedTargets = targets.flatMap((t) =>
+    expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, state.canonical.bonusUnlocked)
+  );
   const lines: SimpleCommandOutput['lines'] = [];
   const clueAcc = { clues: [] as string[], readReadme: false, inspectedDat: false };
-  const multiTarget = targets.length > 1 || recursive;
-
-  const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const matchRe = new RegExp(escaped, ignoreCase ? 'gi' : 'g');
+  const showFilename =
+    forceFilename !== null ? forceFilename : expandedTargets.length > 1 || recursive;
 
   const searchFile = (absPath: string, displayLabel: string) => {
-    const res = readFileContent(root, absPath, effectiveUser, state.canonical.bonusUnlocked);
+    const res = readFileContent(root, absPath, effectiveUser, state.canonical.bonusUnlocked, 'grep');
     if (!res.ok) {
-      lines.push({ kind: 'error', text: res.error.replace(/^cat:/, 'grep:') });
+      lines.push({ kind: 'error', text: res.error });
       return;
     }
     trackFileInspectionClues(state, absPath, clueAcc);
     const fileLines = res.content.replace(/\n$/, '').split('\n');
-    let matchCount = 0;
+    const matchedIndices = new Set<number>();
 
     fileLines.forEach((rawLine, idx) => {
+      if (maxCount !== null && matchedIndices.size >= maxCount) return;
       matchRe.lastIndex = 0;
       const hasMatch = matchRe.test(rawLine);
       const keep = invert ? !hasMatch : hasMatch;
-      if (!keep) return;
-      matchCount += 1;
-      if (countOnly) return;
-
-      const highlighted = invert
-        ? rawLine
-        : rawLine.replace(matchRe, (m) => `\x1b[1;31m${m}\x1b[0m`);
-      const prefixParts: string[] = [];
-      if (multiTarget) prefixParts.push(`\x1b[35m${displayLabel}\x1b[0m`);
-      if (lineNumbers) prefixParts.push(`\x1b[32m${idx + 1}\x1b[0m`);
-      const prefix = prefixParts.length > 0 ? `${prefixParts.join(':')}:` : '';
-      lines.push({ kind: 'output', text: `${prefix}${highlighted}` });
+      if (keep) matchedIndices.add(idx);
     });
+
+    if (quiet) return;
+
+    if (filesWithMatches) {
+      if (matchedIndices.size > 0) {
+        lines.push({ kind: 'output', text: displayLabel });
+      }
+      return;
+    }
 
     if (countOnly) {
       lines.push({
         kind: 'output',
-        text: multiTarget ? `${displayLabel}:${matchCount}` : String(matchCount),
+        text: showFilename ? `${displayLabel}:${matchedIndices.size}` : String(matchedIndices.size),
       });
+      return;
+    }
+
+    if (matchedIndices.size === 0) return;
+
+    // Collect match + context lines
+    const indicesToPrint = new Set<number>();
+    for (const idx of matchedIndices) {
+      const start = Math.max(0, idx - beforeContext);
+      const end = Math.min(fileLines.length - 1, idx + afterContext);
+      for (let k = start; k <= end; k += 1) {
+        indicesToPrint.add(k);
+      }
+    }
+
+    const sortedIndices = Array.from(indicesToPrint).sort((a, b) => a - b);
+    let prevPrinted: number | null = null;
+
+    for (const idx of sortedIndices) {
+      if ((beforeContext > 0 || afterContext > 0) && prevPrinted !== null && idx > prevPrinted + 1) {
+        lines.push({ kind: 'output', text: '--' });
+      }
+      prevPrinted = idx;
+
+      const rawLine = fileLines[idx];
+      const isDirectMatch = matchedIndices.has(idx);
+      const sep = isDirectMatch ? ':' : '-';
+
+      if (onlyMatching && isDirectMatch && !invert) {
+        matchRe.lastIndex = 0;
+        const matches = rawLine.match(matchRe) ?? [];
+        for (const m of matches) {
+          const prefixParts: string[] = [];
+          if (showFilename) prefixParts.push(`\x1b[35m${displayLabel}\x1b[0m`);
+          if (lineNumbers) prefixParts.push(`\x1b[32m${idx + 1}\x1b[0m`);
+          const prefix = prefixParts.length > 0 ? `${prefixParts.join(':')}${sep}` : '';
+          lines.push({ kind: 'output', text: `${prefix}\x1b[1;31m${m}\x1b[0m` });
+        }
+        continue;
+      }
+
+      const renderedLine =
+        invert || !isDirectMatch
+          ? rawLine
+          : rawLine.replace(matchRe, (m) => `\x1b[1;31m${m}\x1b[0m`);
+      const prefixParts: string[] = [];
+      if (showFilename) prefixParts.push(`\x1b[35m${displayLabel}\x1b[0m`);
+      if (lineNumbers) prefixParts.push(`\x1b[32m${idx + 1}\x1b[0m`);
+      const prefix = prefixParts.length > 0 ? `${prefixParts.join(':')}${sep}` : '';
+      lines.push({ kind: 'output', text: `${prefix}${renderedLine}` });
     }
   };
 
@@ -894,7 +1626,7 @@ export function runGrepCommand(
     }
   };
 
-  for (const target of targets) {
+  for (const target of expandedTargets) {
     const abs = normalizePath(cwd, target, effectiveHome);
     const lookup = getNodeWithTraversal(root, abs, effectiveUser, state.canonical.bonusUnlocked);
     if (lookup.error === 'EACCES') {
@@ -921,36 +1653,94 @@ export function runGrepCommand(
   };
 }
 
+type PagerParseResult =
+  | { kind: 'help' }
+  | { kind: 'error'; error: string }
+  | { kind: 'ok'; showLineNumbers: boolean; startLine: number; targets: string[] };
+
+function parsePagerArgs(cmd: 'less' | 'more', args: string[]): PagerParseResult {
+  let showLineNumbers = false;
+  let startLine = 1;
+  let endOfFlags = false;
+  const targets: string[] = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!endOfFlags && arg === '--') {
+      endOfFlags = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === '-h' || arg === '--help')) {
+      return { kind: 'help' };
+    }
+    if (!endOfFlags && /^\+\d+$/.test(arg)) {
+      startLine = Math.max(1, Number(arg.slice(1)));
+      continue;
+    }
+    if (!endOfFlags && arg === '-N') {
+      showLineNumbers = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '-n') {
+      i += 1; // page size hint, accept cleanly
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+      if (/^-\d+$/.test(arg) || ['-S', '-R', '-X', '-F', '-e', '-c', '-f', '-r'].includes(arg)) {
+        continue;
+      }
+      return { kind: 'error', error: `${cmd}: invalid option -- '${arg}'` };
+    }
+    targets.push(arg);
+  }
+
+  return { kind: 'ok', showLineNumbers, startLine, targets };
+}
+
 export function runLessCommand(
   state: GameState,
   args: string[],
   effectiveUser: string,
   effectiveHome: string
 ): SimpleCommandOutput {
-  const target = args.find((a) => !a.startsWith('-'));
-  if (!target) {
+  const parsed = parsePagerArgs('less', args);
+  if (parsed.kind === 'help') return helpOutputFor('less');
+  if (parsed.kind === 'error') return { lines: [{ kind: 'error', text: parsed.error }] };
+  if (parsed.targets.length === 0) {
     return { lines: [{ kind: 'error', text: 'Missing filename ("less <file>")' }] };
   }
-  const abs = normalizePath(state.cwdByServer[state.activeServer], target, effectiveHome);
-  const res = readFileContent(
-    state.filesystems[state.activeServer],
-    abs,
-    effectiveUser,
-    state.canonical.bonusUnlocked
+
+  const root = state.filesystems[state.activeServer];
+  const cwd = state.cwdByServer[state.activeServer];
+  const expandedTargets = parsed.targets.flatMap((t) =>
+    expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, state.canonical.bonusUnlocked)
   );
-  if (!res.ok) {
-    return { lines: [{ kind: 'error', text: res.error.replace(/^cat:/, 'less:') }] };
-  }
-
   const clueAcc = { clues: [] as string[], readReadme: false, inspectedDat: false };
-  trackFileInspectionClues(state, abs, clueAcc);
+  const lines: SimpleCommandOutput['lines'] = [];
 
-  const fileLines = res.content.replace(/\n$/, '').split('\n');
-  const lines: SimpleCommandOutput['lines'] = [
-    { kind: 'system', text: `--- less: ${abs} (${fileLines.length} lines) ---` },
-    ...fileLines.map((l) => ({ kind: 'output' as const, text: l })),
-    { kind: 'system', text: `(END)` },
-  ];
+  for (let idx = 0; idx < expandedTargets.length; idx += 1) {
+    const target = expandedTargets[idx];
+    const abs = normalizePath(cwd, target, effectiveHome);
+    const res = readFileContent(root, abs, effectiveUser, state.canonical.bonusUnlocked, 'less');
+    if (!res.ok) {
+      lines.push({ kind: 'error', text: res.error });
+      continue;
+    }
+
+    trackFileInspectionClues(state, abs, clueAcc);
+    if (idx > 0) lines.push({ kind: 'output', text: '' });
+
+    const allLines = res.content.replace(/\n$/, '').split('\n');
+    const slice = allLines.slice(parsed.startLine - 1);
+    lines.push({ kind: 'system', text: `--- less: ${abs} (${allLines.length} lines) ---` });
+    slice.forEach((l, offset) => {
+      const lineText = parsed.showLineNumbers
+        ? `${String(parsed.startLine + offset).padStart(6, ' ')}  ${l}`
+        : l;
+      lines.push({ kind: 'output', text: lineText });
+    });
+    lines.push({ kind: 'system', text: `(END)` });
+  }
 
   return {
     lines,
@@ -966,28 +1756,47 @@ export function runMoreCommand(
   effectiveUser: string,
   effectiveHome: string
 ): SimpleCommandOutput {
-  const target = args.find((a) => !a.startsWith('-'));
-  if (!target) {
+  const parsed = parsePagerArgs('more', args);
+  if (parsed.kind === 'help') return helpOutputFor('more');
+  if (parsed.kind === 'error') return { lines: [{ kind: 'error', text: parsed.error }] };
+  if (parsed.targets.length === 0) {
     return { lines: [{ kind: 'error', text: 'Missing filename ("more <file>")' }] };
   }
-  const abs = normalizePath(state.cwdByServer[state.activeServer], target, effectiveHome);
-  const res = readFileContent(
-    state.filesystems[state.activeServer],
-    abs,
-    effectiveUser,
-    state.canonical.bonusUnlocked
-  );
-  if (!res.ok) {
-    return { lines: [{ kind: 'error', text: res.error.replace(/^cat:/, 'more:') }] };
-  }
 
+  const root = state.filesystems[state.activeServer];
+  const cwd = state.cwdByServer[state.activeServer];
+  const expandedTargets = parsed.targets.flatMap((t) =>
+    expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, state.canonical.bonusUnlocked)
+  );
   const clueAcc = { clues: [] as string[], readReadme: false, inspectedDat: false };
-  trackFileInspectionClues(state, abs, clueAcc);
-  const fileLines = res.content.replace(/\n$/, '').split('\n');
-  const lines: SimpleCommandOutput['lines'] = fileLines.map((l) => ({
-    kind: 'output' as const,
-    text: l,
-  }));
+  const lines: SimpleCommandOutput['lines'] = [];
+
+  for (let idx = 0; idx < expandedTargets.length; idx += 1) {
+    const target = expandedTargets[idx];
+    const abs = normalizePath(cwd, target, effectiveHome);
+    const res = readFileContent(root, abs, effectiveUser, state.canonical.bonusUnlocked, 'more');
+    if (!res.ok) {
+      lines.push({ kind: 'error', text: res.error });
+      continue;
+    }
+
+    trackFileInspectionClues(state, abs, clueAcc);
+    if (expandedTargets.length > 1) {
+      if (idx > 0) lines.push({ kind: 'output', text: '' });
+      lines.push({ kind: 'system', text: '::::::::::::::' });
+      lines.push({ kind: 'system', text: target });
+      lines.push({ kind: 'system', text: '::::::::::::::' });
+    }
+
+    const allLines = res.content.replace(/\n$/, '').split('\n');
+    const slice = allLines.slice(parsed.startLine - 1);
+    slice.forEach((l, offset) => {
+      const lineText = parsed.showLineNumbers
+        ? `${String(parsed.startLine + offset).padStart(6, ' ')}  ${l}`
+        : l;
+      lines.push({ kind: 'output', text: lineText });
+    });
+  }
 
   return {
     lines,
@@ -995,97 +1804,4 @@ export function runMoreCommand(
     readReadme: clueAcc.readReadme,
     inspectedDat: clueAcc.inspectedDat,
   };
-}
-
-export function buildStructuredHelpLines(): Array<{ kind: TerminalLine['kind']; text: string }> {
-  const h = (title: string) => ({ kind: 'output' as const, text: `\x1b[1;36m${title}\x1b[0m` });
-  const c = (syntax: string, desc: string) => ({
-    kind: 'output' as const,
-    text: `  \x1b[1;37m${syntax.padEnd(33)}\x1b[0m${desc}`,
-  });
-
-  return [
-    h('BASIC COMMANDS'),
-    c('help', 'Show this categorized command reference'),
-    c('clear', 'Clear the terminal viewport (Ctrl+L)'),
-    c('history', 'Display command history for this session'),
-    c('pwd', 'Print current working directory'),
-    c('date', 'Display current system date and time'),
-    { kind: 'output', text: '' },
-
-    h('FILESYSTEM'),
-    c('ls [-l] [-a] [path]', 'List directory contents'),
-    c('cd [path]', 'Change current working directory'),
-    c('cat <file>', 'Display full file contents'),
-    c('head <file>', 'Show first 10 lines of a file'),
-    c('tail [-f] <file>', 'Show last 10 lines (follow live with -f)'),
-    c('less <file>', 'View file contents with header/EOF markers'),
-    c('more <file>', 'Display file contents (classic pager, like cat here)'),
-    c('mkdir [-p] <dir>', 'Create directory (with parents using -p)'),
-    c('touch <file>', 'Create empty file or update timestamp'),
-    c('cp [-r] <src> <dst>', 'Copy files or directories'),
-    c('rm [-rf] <path>', 'Remove files or directories'),
-    c('chmod <mode> <path>', 'Change file or directory permissions'),
-    c('find [path] [-name pat]', 'Search directory hierarchy safely'),
-    c('grep [-inrcv] <pat> <file>', 'Search for matching lines in files'),
-    c('stat <path>', 'Display file status, permissions, and owner'),
-    c('file <path>', 'Determine file type'),
-    c('du [-sh] [path]', 'Estimate file and directory space usage'),
-    { kind: 'output', text: '' },
-
-    h('FILE EDITING'),
-    c('nano [file]', 'Open interactive GNU nano text editor'),
-    { kind: 'output', text: '' },
-
-    h('SYSTEM INFORMATION'),
-    c('neofetch', 'Display styled OS and server hardware info'),
-    c('uname [-a|-r|-m|-n]', 'Show kernel and architecture details'),
-    c('hostname', 'Display current server hostname'),
-    c('uptime', 'Show server uptime and load average'),
-    c('dmesg', 'Print kernel boot and hardware ring buffer'),
-    c('df [-h]', 'Display filesystem disk usage'),
-    c('free [-h|-m]', 'Display memory usage'),
-    c('vmstat [delay [count]]', 'Live virtual memory and CPU statistics'),
-    c('iostat [delay [count]]', 'Live CPU and block device I/O statistics'),
-    c('env / printenv [VAR]', 'Show environment variables'),
-    c('which <command>', 'Locate an executable command'),
-    { kind: 'output', text: '' },
-
-    h('PROCESSES & SERVICES'),
-    c('ps [aux]', 'Display running virtual processes'),
-    c('pstree [-p]', 'Display process tree hierarchy'),
-    c('lsof [filter]', 'List open files and listening sockets'),
-    c('top [-b -n 1]', 'Interactive process monitor (or static batch)'),
-    c('htop', 'Interactive full-screen process viewer'),
-    c('watch [-n sec] <cmd>', 'Execute a command repeatedly in real time'),
-    c('systemctl <action> [unit]', 'Manage systemd units (list-units, status, start/stop/restart, enable/disable, is-active, is-enabled, list-unit-files)'),
-    c('journalctl [-u unit] [-n N] [-f]', 'Inspect systemd service logs'),
-    { kind: 'output', text: '' },
-
-    h('NETWORKING'),
-    c('ip [addr|route]', 'Show network interfaces or routing table'),
-    c('netstat [-tulnp|-an]', 'Show listening sockets and active connections'),
-    c('iftop', 'Live bandwidth monitor by connection flow'),
-    c('nload', 'Live incoming/outgoing network traffic graphs'),
-    c('ping [-c N] <host>', 'Send live ICMP echo requests'),
-    c('iptables [-L|-S] [-t filter|nat]', 'Inspect firewall rules (read-only)'),
-    c('iptables-save [-t table]', 'Dump firewall rules in restore format'),
-    c('whois <domain>', 'Query domain registration info'),
-    c('traceroute <host>', 'Trace network path to target host'),
-    c('crontab -l', 'Display scheduled cron jobs'),
-    c('ssh [user@]<host>', 'Open remote SSH session'),
-    { kind: 'output', text: '' },
-
-    h('USER MANAGEMENT'),
-    c('whoami', 'Print current effective username'),
-    c('id', 'Print user UID/GID and groups'),
-    c('who / w', 'Show logged-in session details'),
-    c('sudo <command>', 'Execute command with superuser privileges'),
-    c('su [user]', 'Switch user account'),
-    c('exit / logout', 'Exit current user shell or close SSH session'),
-    { kind: 'output', text: '' },
-
-    h('SPECIAL COMMANDS'),
-    c('/dir', 'Inspect non-standard CS30 root directive (CS30 node)'),
-  ];
 }

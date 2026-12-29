@@ -209,6 +209,8 @@ export interface GameState {
   matrixActive: boolean;
   snowActive: boolean;
   garlandActive: boolean;
+  tinselActive: boolean;
+  tinselColor: string;
   robotArtInvocationCount: number;
   ending: EndingId;
   /** True after the player dismissed the ending dialog with "Return to Terminal" (kept across reloads). */

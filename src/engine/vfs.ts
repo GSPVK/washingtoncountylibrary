@@ -111,22 +111,44 @@ export function formatPermissions(node: VfsNode): string {
   return `${prefix}${triad(u)}${triad(g)}${triad(o)}`;
 }
 
-export function formatLongEntry(name: string, node: VfsNode): string {
+export function formatHumanSize(bytes: number): string {
+  if (bytes < 1024) return String(bytes);
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(/\.0$/, '')}K`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+export function formatLongEntry(
+  name: string,
+  node: VfsNode,
+  human = false
+): string {
   const perms = formatPermissions(node);
   const links = node.type === 'dir' ? 2 + Object.keys(node.children ?? {}).length : 1;
-  const size = node.type === 'dir' ? 4096 : (node.content?.length ?? node.size ?? 0);
+  const rawSize = node.type === 'dir' ? 4096 : (node.content?.length ?? node.size ?? 0);
   const linkStr = String(links).padStart(2, ' ');
   const ownerStr = node.owner.padEnd(13, ' ');
   const groupStr = node.group.padEnd(13, ' ');
-  const sizeStr = String(size).padStart(6, ' ');
+  const sizeStr = (human ? formatHumanSize(rawSize) : String(rawSize)).padStart(6, ' ');
   return `${perms} ${linkStr} ${ownerStr} ${groupStr} ${sizeStr} ${node.modifiedAt} ${name}`;
+}
+
+export interface ListDirectoryOptions {
+  showAll: boolean;
+  long: boolean;
+  almostAll?: boolean;
+  human?: boolean;
+  directorySelf?: boolean;
+  onePerLine?: boolean;
+  sortTime?: boolean;
+  sortSize?: boolean;
+  reverse?: boolean;
 }
 
 export function listDirectory(
   root: VfsNode,
   absPath: string,
   user: string,
-  options: { showAll: boolean; long: boolean },
+  options: ListDirectoryOptions,
   canonicalUnlocked = false
 ): { ok: true; lines: string[]; entries: string[] } | { ok: false; error: string } {
   const lookup = getNodeWithTraversal(root, absPath, user, canonicalUnlocked);
@@ -136,37 +158,59 @@ export function listDirectory(
   if (lookup.error === 'ENOENT' || !lookup.node) {
     return { ok: false, error: `ls: cannot access '${absPath}': No such file or directory` };
   }
-  if (lookup.node.type === 'file') {
+  if (lookup.node.type === 'file' || options.directorySelf) {
+    const displayName =
+      lookup.node.type === 'dir' && absPath === '/'
+        ? '/'
+        : lookup.node.name || absPath;
     const line = options.long
-      ? formatLongEntry(lookup.node.name, lookup.node)
-      : lookup.node.name;
-    return { ok: true, lines: [line], entries: [lookup.node.name] };
+      ? formatLongEntry(displayName, lookup.node, Boolean(options.human))
+      : displayName;
+    return { ok: true, lines: [line], entries: [displayName] };
   }
 
   if (!canRead(lookup.node, user)) {
     return { ok: false, error: `ls: cannot open directory '${absPath}': Permission denied` };
   }
 
+  const includeHidden = options.showAll || Boolean(options.almostAll);
   const children = lookup.node.children ?? {};
   const visibleKeys = Object.keys(children)
     .filter((key) => {
       const child = children[key];
       if (child.hiddenUntilUnlocked && !canonicalUnlocked) return false;
-      if (!options.showAll && key.startsWith('.')) return false;
+      if (!includeHidden && key.startsWith('.')) return false;
       return true;
     })
-    .sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => {
+      const nodeA = children[a];
+      const nodeB = children[b];
+      if (options.sortTime) {
+        const cmp = nodeB.modifiedAt.localeCompare(nodeA.modifiedAt);
+        if (cmp !== 0) return cmp;
+      }
+      if (options.sortSize) {
+        const sizeA = nodeA.type === 'dir' ? 4096 : (nodeA.content?.length ?? nodeA.size ?? 0);
+        const sizeB = nodeB.type === 'dir' ? 4096 : (nodeB.content?.length ?? nodeB.size ?? 0);
+        if (sizeB !== sizeA) return sizeB - sizeA;
+      }
+      return a.localeCompare(b);
+    });
+
+  if (options.reverse) {
+    visibleKeys.reverse();
+  }
 
   if (options.long) {
     const lines: string[] = [];
-    if (options.showAll) {
-      lines.push(formatLongEntry('.', lookup.node));
+    if (options.showAll && !options.almostAll) {
+      lines.push(formatLongEntry('.', lookup.node, Boolean(options.human)));
       const { parentPath } = splitParentAndName(absPath);
       const parentNode = getNodeDirect(root, parentPath) ?? lookup.node;
-      lines.push(formatLongEntry('..', parentNode));
+      lines.push(formatLongEntry('..', parentNode, Boolean(options.human)));
     }
     for (const key of visibleKeys) {
-      lines.push(formatLongEntry(key, children[key]));
+      lines.push(formatLongEntry(key, children[key], Boolean(options.human)));
     }
     return { ok: true, lines, entries: visibleKeys };
   }
@@ -174,30 +218,73 @@ export function listDirectory(
   if (visibleKeys.length === 0) {
     return { ok: true, lines: [], entries: [] };
   }
+  if (options.onePerLine) {
+    return { ok: true, lines: visibleKeys, entries: visibleKeys };
+  }
   return { ok: true, lines: [visibleKeys.join('  ')], entries: visibleKeys };
+}
+
+export function expandGlobPaths(
+  root: VfsNode,
+  cwd: string,
+  homeDir: string,
+  rawArg: string,
+  user: string,
+  canonicalUnlocked = false
+): string[] {
+  if (!rawArg.includes('*') && !rawArg.includes('?')) return [rawArg];
+  const abs = normalizePath(cwd, rawArg, homeDir);
+  const { parentPath, name } = splitParentAndName(abs);
+  if (!name.includes('*') && !name.includes('?')) return [rawArg];
+
+  const includeHidden = name.startsWith('.');
+  const listed = listDirectory(
+    root,
+    parentPath,
+    user,
+    { showAll: includeHidden, long: false },
+    canonicalUnlocked
+  );
+  if (!listed.ok || listed.entries.length === 0) return [rawArg];
+
+  const escaped = name
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  const matcher = new RegExp(`^${escaped}$`);
+  const matches = listed.entries.filter((entry) => {
+    if (!includeHidden && entry.startsWith('.')) return false;
+    return matcher.test(entry);
+  });
+  if (matches.length === 0) return [rawArg];
+
+  return matches.map((entry) =>
+    parentPath === '/' ? `/${entry}` : `${parentPath}/${entry}`
+  );
 }
 
 export function readFileContent(
   root: VfsNode,
   absPath: string,
   user: string,
-  canonicalUnlocked = false
+  canonicalUnlocked = false,
+  cmdName = 'cat'
 ): { ok: true; content: string; node: VfsNode } | { ok: false; error: string } {
   const lookup = getNodeWithTraversal(root, absPath, user, canonicalUnlocked);
   if (lookup.error === 'EACCES') {
-    return { ok: false, error: `cat: ${absPath}: Permission denied` };
+    return { ok: false, error: `${cmdName}: ${absPath}: Permission denied` };
   }
   if (lookup.error === 'ENOENT' || !lookup.node) {
-    return { ok: false, error: `cat: ${absPath}: No such file or directory` };
+    return { ok: false, error: `${cmdName}: ${absPath}: No such file or directory` };
   }
   if (lookup.error === 'ENOTDIR') {
-    return { ok: false, error: `cat: ${absPath}: Not a directory` };
+    return { ok: false, error: `${cmdName}: ${absPath}: Not a directory` };
   }
   if (lookup.node.type === 'dir') {
-    return { ok: false, error: `cat: ${absPath}: Is a directory` };
+    return { ok: false, error: `${cmdName}: ${absPath}: Is a directory` };
   }
   if (!canRead(lookup.node, user)) {
-    return { ok: false, error: `cat: ${absPath}: Permission denied` };
+    return { ok: false, error: `${cmdName}: ${absPath}: Permission denied` };
   }
   return { ok: true, content: lookup.node.content ?? '', node: lookup.node };
 }

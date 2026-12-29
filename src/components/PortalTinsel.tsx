@@ -126,7 +126,7 @@ interface SideTails {
   lower: PeeledTailState | null;
 }
 
-function SilverRibbonBowSvg({ uid }: { uid: string }) {
+export function SilverRibbonBowSvg({ uid }: { uid: string }) {
   const tailGradId = `${uid}-tail`;
   const loopGradId = `${uid}-loop`;
   const knotGradId = `${uid}-knot`;
@@ -423,6 +423,7 @@ export function PortalTinsel() {
       const mirror = side === 'left' ? 1 : -1;
 
       if (flight.active) {
+        el.style.display = '';
         el.style.position = 'fixed';
         el.style.zIndex = '26';
         el.style.left = `${flight.x}px`;
@@ -436,11 +437,13 @@ export function PortalTinsel() {
       }
 
       if (flight.offscreen || tear.phase === 'removed' || tails.upper?.detached) {
+        el.style.display = 'none';
         el.style.opacity = '0';
         el.style.visibility = 'hidden';
         return;
       }
 
+      el.style.display = '';
       el.style.position = 'absolute';
       el.style.zIndex = '16';
       el.style.visibility = 'visible';
@@ -2195,7 +2198,7 @@ export function PortalTinsel() {
               ref={leftBowRef}
               aria-hidden="true"
               data-testid="portal-tinsel-bow-left"
-              className="pointer-events-none absolute z-[16] select-none"
+              className="pointer-events-none absolute top-0 left-0 z-[16] h-0 w-0 select-none"
             >
               <SilverRibbonBowSvg uid={`${uid}-bl`} />
             </div>
@@ -2203,7 +2206,7 @@ export function PortalTinsel() {
               ref={rightBowRef}
               aria-hidden="true"
               data-testid="portal-tinsel-bow-right"
-              className="pointer-events-none absolute z-[16] select-none"
+              className="pointer-events-none absolute top-0 left-0 z-[16] h-0 w-0 select-none"
             >
               <SilverRibbonBowSvg uid={`${uid}-br`} />
             </div>
