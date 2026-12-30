@@ -416,6 +416,9 @@ export const TINSEL_STORAGE_KEY = 'wcpl_tinsel_state_v1';
 export const TINSEL_UPPER_DETACH_Y = 16; // reaches silver bow at top
 export const TINSEL_LOWER_DETACH_MARGIN = 22; // reaches portal footer at bottom
 export const TINSEL_PEEL_EDGE_HIT_PX = 34;
+export const TINSEL_PEEL_BOTTOM_HIT_PX = 56;
+export const TINSEL_PEEL_MAX_SPEED_PX_PER_SEC = 240;
+export const TINSEL_PEEL_PULL_GAIN = 2.8;
 
 export interface TinselTearState {
   phase: TinselTearPhase;
@@ -506,6 +509,15 @@ export interface LooseRibbonNode {
 
 export type LooseTinselPhase = 'carried' | 'falling' | 'resting';
 
+export interface TinselLedge {
+  id: string;
+  left: number;
+  right: number;
+  top: number;
+}
+
+export type LooseTinselSurface = 'floor' | 'ledge';
+
 export interface LooseTinselPiece {
   id: string;
   side: TinselSide;
@@ -518,6 +530,8 @@ export interface LooseTinselPiece {
   nodes: LooseRibbonNode[];
   landedX: number;
   landedY: number;
+  restingSurface?: LooseTinselSurface | null;
+  restingLedgeId?: string | null;
   restAgeSeconds: number;
   floorContactSeconds: number;
   dropSeed: number;
@@ -557,6 +571,8 @@ export function createLoosePiece(
     nodes,
     landedX: anchorX,
     landedY: anchorY + safeLen,
+    restingSurface: null,
+    restingLedgeId: null,
     restAgeSeconds: 0,
     floorContactSeconds: 0,
     dropSeed: Math.random() * Math.PI * 2,
@@ -625,6 +641,8 @@ export function pickupLoosePiece(
   piece.phase = 'carried';
   piece.stickyCursor = false;
   piece.grabNodeIdx = clampedIdx;
+  piece.restingSurface = null;
+  piece.restingLedgeId = null;
   piece.restAgeSeconds = 0;
   piece.floorContactSeconds = 0;
   piece.fadingOut = false;
@@ -638,13 +656,62 @@ export function pickupLoosePiece(
   }
 }
 
+function findSupportingLedge(
+  prevX: number,
+  x: number,
+  prevY: number,
+  nextY: number,
+  ledges: readonly TinselLedge[],
+  isCarried: boolean,
+  cursorY: number,
+  floorY: number,
+  pinnedLedgeId: string | null = null
+): TinselLedge | null {
+  let best: TinselLedge | null = null;
+  for (let i = 0; i < ledges.length; i++) {
+    const ledge = ledges[i];
+    const isPinnedLedge = pinnedLedgeId !== null && ledge.id === pinnedLedgeId;
+    if (!isPinnedLedge && (ledge.top >= floorY - 4 || ledge.top < 0)) continue;
+    if (x < ledge.left - 3 || x > ledge.right + 3) continue;
+    // Allow dragging the held ribbon intentionally down past a shelf without getting snagged
+    if (isCarried && cursorY > ledge.top + 26) continue;
+    const enteredFromSide = prevX < ledge.left - 2 || prevX > ledge.right + 2;
+    const topTolerance = enteredFromSide ? 1.5 : 3;
+    if (prevY <= ledge.top + topTolerance && nextY >= ledge.top) {
+      if (!best || ledge.top < best.top) {
+        best = ledge;
+      }
+    }
+  }
+  return best;
+}
+
+function findNearestSurfaceY(
+  x: number,
+  y: number,
+  ledges: readonly TinselLedge[],
+  floorY: number
+): number {
+  let bestY = floorY;
+  for (let i = 0; i < ledges.length; i++) {
+    const ledge = ledges[i];
+    if (ledge.top >= floorY - 4 || ledge.top < 0) continue;
+    if (x < ledge.left - 3 || x > ledge.right + 3) continue;
+    if (ledge.top >= y - 3 && ledge.top < bestY) {
+      bestY = ledge.top;
+    }
+  }
+  return bestY;
+}
+
 export function stepLoosePiece(
   piece: LooseTinselPiece,
   dtRaw: number,
   cursorX: number,
   cursorY: number,
   viewportW: number,
-  viewportH: number
+  viewportH: number,
+  ledges: readonly TinselLedge[] = []
 ): boolean /* returns true on the exact frame it transitions from falling -> resting */ {
   const dt = Math.min(0.032, Math.max(0.001, dtRaw));
   const nodes = piece.nodes;
@@ -652,6 +719,12 @@ export function stepLoosePiece(
   const floorY = viewportH - 11;
   const minX = 18;
   const maxX = Math.max(minX + 10, viewportW - 18);
+  const prevXs = new Float64Array(n);
+  const prevYs = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    prevXs[i] = nodes[i].x;
+    prevYs[i] = nodes[i].y;
+  }
 
   if (piece.phase === 'resting') {
     piece.restAgeSeconds += dt;
@@ -660,16 +733,30 @@ export function stepLoosePiece(
     }
     // Keep softly settling residual vertical motion / sway without snapping
     if (piece.restAgeSeconds < 0.75) {
+      const pinnedLedgeId = piece.restingSurface === 'ledge' ? piece.restingLedgeId : null;
+      const isLedgePiece = piece.restingSurface === 'ledge';
       const settleDt2 = dt * dt;
-      const settleDamping = 0.84;
+      const settleDamping = 0.82;
       for (let i = 0; i < n; i++) {
         const node = nodes[i];
         const vx = (node.x - node.px) * settleDamping;
         const vy = (node.y - node.py) * settleDamping;
         node.px = node.x;
         node.py = node.y;
-        const onFloor = node.y >= floorY - 1.5;
-        node.x += vx * (onFloor ? 0.78 : 1);
+        const supportLedge = findSupportingLedge(
+          prevXs[i],
+          node.x,
+          prevYs[i],
+          node.y + 2,
+          ledges,
+          false,
+          cursorY,
+          floorY,
+          pinnedLedgeId
+        );
+        const onFloor = !isLedgePiece && node.y >= floorY - 1.5;
+        const onSurface = onFloor || supportLedge !== null;
+        node.x += vx * (onSurface ? 0.62 : 1);
         node.y += vy + 460 * settleDt2;
       }
       for (let it = 0; it < 4; it++) {
@@ -686,51 +773,106 @@ export function stepLoosePiece(
           b.y -= dy * diff * 0.5;
         }
         for (let i = 0; i < n; i++) {
-          if (nodes[i].y > floorY) nodes[i].y = floorY;
+          const ledge = findSupportingLedge(
+            prevXs[i],
+            nodes[i].x,
+            prevYs[i],
+            nodes[i].y,
+            ledges,
+            false,
+            cursorY,
+            floorY,
+            pinnedLedgeId
+          );
+          if (ledge) {
+            nodes[i].y = ledge.top;
+          }
+          if (!isLedgePiece && nodes[i].y > floorY) nodes[i].y = floorY;
           if (nodes[i].x < minX) nodes[i].x = minX;
           if (nodes[i].x > maxX) nodes[i].x = maxX;
+        }
+      }
+      // Static grip keeps settled shelf pieces from slowly creeping off when balanced
+      const maxSettleGrip = 260 * settleDt2;
+      for (let i = 0; i < n; i++) {
+        const ledge = findSupportingLedge(
+          prevXs[i],
+          nodes[i].x,
+          prevYs[i],
+          nodes[i].y + 1,
+          ledges,
+          false,
+          cursorY,
+          floorY,
+          pinnedLedgeId
+        );
+        if (ledge) {
+          const dx = nodes[i].x - prevXs[i];
+          if (Math.abs(dx) <= maxSettleGrip) {
+            nodes[i].x = prevXs[i];
+          } else {
+            nodes[i].x -= Math.sign(dx) * maxSettleGrip;
+          }
         }
       }
     }
     return false;
   }
 
-  const gravity = piece.phase === 'carried' ? 980 : 500;
-  const airDamping = piece.phase === 'carried' ? 0.94 : 0.935;
+  const isCarried = piece.phase === 'carried';
+  const gravity = isCarried ? 980 : 500;
+  const airDamping = isCarried ? 0.94 : 0.935;
   const dt2 = dt * dt;
   const fallbackDir = Math.cos(piece.dropSeed) >= 0 ? 1 : -1;
-  // Natural lean direction: if ribbon is already tilted near the floor, tip that way
+  // Natural lean direction: if ribbon is already tilted near the surface, tip that way
   const leanDx = nodes[0].x - nodes[n - 1].x;
   const toppleDir = Math.abs(leanDx) > 3 ? (leanDx >= 0 ? 1 : -1) : fallbackDir;
-  const heldIdx =
-    piece.phase === 'carried'
-      ? Math.max(0, Math.min(n - 1, piece.grabNodeIdx ?? 0))
-      : -1;
+  const heldIdx = isCarried
+    ? Math.max(0, Math.min(n - 1, piece.grabNodeIdx ?? 0))
+    : -1;
 
   for (let i = 0; i < n; i++) {
     if (i === heldIdx) continue;
     const node = nodes[i];
-    const heightAboveFloor = Math.max(0, floorY - node.y);
-    const onFloor = heightAboveFloor <= 1.8;
+    const surfaceY = findNearestSurfaceY(node.x, node.y, ledges, floorY);
+    const heightAboveSurface = Math.max(0, surfaceY - node.y);
+    const onLedge =
+      findSupportingLedge(
+        prevXs[i],
+        node.x,
+        prevYs[i],
+        node.y + 2,
+        ledges,
+        isCarried,
+        cursorY,
+        floorY
+      ) !== null;
+    const onFloor = node.y >= floorY - 1.5;
     // Apply friction once per step (not multiplied across 6 constraint iterations) so contact feels soft, not glued
     const damping =
-      piece.phase === 'falling' && onFloor ? 0.8 : airDamping;
+      piece.phase === 'falling' && onLedge
+        ? 0.62
+        : piece.phase === 'falling' && onFloor
+          ? 0.8
+          : airDamping;
     const vx = (node.x - node.px) * damping;
     const vy = (node.y - node.py) * damping;
     node.px = node.x;
     node.py = node.y;
 
-    const airRatio = Math.min(1, heightAboveFloor / 28);
+    const airRatio = Math.min(1, heightAboveSurface / 28);
     const flutter =
       piece.phase === 'falling'
         ? Math.sin(piece.restAgeSeconds * 6.2 + piece.dropSeed + i * 0.6) *
           340 *
           airRatio
         : 0;
-    // Gently fold/buckle still-airborne nodes onto the snow once any part of the ribbon touches down
+    // Gently fold/buckle still-airborne nodes onto the shelf or floor directly beneath them
+    // (skip horizontal buckling when hanging over open void past a shelf edge so overhangs drape downward)
+    const hasSurfaceBeneath = heightAboveSurface <= piece.length + 28;
     const buckleFactor =
-      piece.phase === 'falling' && piece.floorContactSeconds > 0
-        ? Math.min(1, heightAboveFloor / Math.max(36, piece.length * 0.45)) *
+      piece.phase === 'falling' && piece.floorContactSeconds > 0 && hasSurfaceBeneath
+        ? Math.min(1, heightAboveSurface / Math.max(36, piece.length * 0.45)) *
           Math.min(1, 0.35 + piece.floorContactSeconds * 2.4)
         : 0;
     const curlBias = Math.sin(i * 0.85 + piece.dropSeed) * 0.28;
@@ -753,6 +895,7 @@ export function stepLoosePiece(
 
   // Distance constraints (keep ribbon length realistic and flexible)
   const iterations = 6;
+  const nodeLedge: Array<TinselLedge | null> = new Array(n).fill(null);
   for (let it = 0; it < iterations; it++) {
     if (heldIdx >= 0) {
       nodes[heldIdx].x = cursorX;
@@ -781,9 +924,25 @@ export function stepLoosePiece(
       }
     }
 
-    // Collide softly with viewport bottom & horizontal margins (no extra multiplicative friction here)
+    // Collide softly with shelf ledges, viewport bottom & horizontal margins
     for (let i = 0; i < n; i++) {
       if (i === heldIdx) continue;
+      const ledge = findSupportingLedge(
+        prevXs[i],
+        nodes[i].x,
+        prevYs[i],
+        nodes[i].y,
+        ledges,
+        isCarried,
+        cursorY,
+        floorY
+      );
+      if (ledge) {
+        nodes[i].y = ledge.top;
+      }
+      if (it === iterations - 1) {
+        nodeLedge[i] = ledge;
+      }
       if (nodes[i].y > floorY) {
         nodes[i].y = floorY;
       }
@@ -793,30 +952,102 @@ export function stepLoosePiece(
   }
 
   if (piece.phase === 'falling') {
+    // Horizontal static shelf friction: balanced shelf contact holds an overhang in place,
+    // while only 1-2 nodes on a ledge edge are overcome by hanging weight and slip off cleanly.
+    const maxStaticGrip = 340 * dt2;
+    for (let i = 0; i < n; i++) {
+      if (nodeLedge[i] !== null) {
+        const dx = nodes[i].x - prevXs[i];
+        if (Math.abs(dx) <= maxStaticGrip) {
+          nodes[i].x = prevXs[i];
+        } else {
+          nodes[i].x -= Math.sign(dx) * maxStaticGrip;
+        }
+      }
+    }
+
     let minY = Infinity;
     let maxY = -Infinity;
     let sumX = 0;
     let maxSpeed = 0;
+    let touchingFloor = false;
+    const ledgeCounts = new Map<string, { ledge: TinselLedge; count: number }>();
+
     for (let i = 0; i < n; i++) {
       if (nodes[i].y < minY) minY = nodes[i].y;
       if (nodes[i].y > maxY) maxY = nodes[i].y;
       sumX += nodes[i].x;
       const sp = Math.hypot(nodes[i].x - nodes[i].px, nodes[i].y - nodes[i].py);
       if (sp > maxSpeed) maxSpeed = sp;
+      if (nodes[i].y >= floorY - 2) {
+        touchingFloor = true;
+      }
+      const l = nodeLedge[i];
+      if (l) {
+        const entry = ledgeCounts.get(l.id);
+        if (entry) entry.count += 1;
+        else ledgeCounts.set(l.id, { ledge: l, count: 1 });
+      }
     }
-    const touchingFloor = maxY >= floorY - 2;
-    if (touchingFloor) {
+
+    let dominantLedge: TinselLedge | null = null;
+    let dominantLedgeCount = 0;
+    for (const entry of ledgeCounts.values()) {
+      if (entry.count > dominantLedgeCount) {
+        dominantLedgeCount = entry.count;
+        dominantLedge = entry.ledge;
+      }
+    }
+    const touchingLedge = dominantLedge !== null && dominantLedgeCount > 0;
+
+    if (touchingFloor || touchingLedge) {
       piece.floorContactSeconds += dt;
+    } else {
+      piece.floorContactSeconds = 0;
     }
-    // Transition cleanly once the ribbon naturally drapes onto the snow and slows down (ZERO teleporting!)
-    const settledFlat = floorY - minY <= 26 && maxSpeed < 1.35;
-    if (touchingFloor && (settledFlat || piece.floorContactSeconds >= 1.45)) {
+
+    // Settle onto floor first if touching viewport bottom
+    const settledFlatFloor = floorY - minY <= 26 && maxSpeed < 1.35;
+    if (touchingFloor && (settledFlatFloor || piece.floorContactSeconds >= 1.45)) {
       piece.phase = 'resting';
+      piece.restingSurface = 'floor';
+      piece.restingLedgeId = null;
       piece.restAgeSeconds = 0;
       const centerX = Math.max(32, Math.min(viewportW - 32, sumX / n));
       piece.landedX = centerX;
       piece.landedY = floorY;
       return true;
+    }
+
+    // Settle onto a shelf ledge if wholly flat on it OR draped stably over its edge without slipping off
+    if (!touchingFloor && touchingLedge && dominantLedge) {
+      let overhangingCount = 0;
+      for (let i = 0; i < n; i++) {
+        if (nodes[i].x < dominantLedge.left - 3 || nodes[i].x > dominantLedge.right + 3) {
+          overhangingCount += 1;
+        }
+      }
+      const flatOnLedge =
+        overhangingCount === 0 &&
+        dominantLedgeCount >= Math.ceil(n * 0.4) &&
+        dominantLedge.top - minY <= 26 &&
+        maxY - dominantLedge.top <= 16;
+      const stableDrape =
+        overhangingCount > 0 &&
+        dominantLedgeCount >= Math.ceil(n * 0.45) &&
+        maxSpeed < 0.42 &&
+        (maxY >= dominantLedge.top + 8 || piece.floorContactSeconds >= 1.2);
+      const flatTimeout = flatOnLedge && piece.floorContactSeconds >= 1.45;
+      if ((flatOnLedge && maxSpeed < 1.35) || stableDrape || flatTimeout) {
+        piece.phase = 'resting';
+        piece.restingSurface = 'ledge';
+        piece.restingLedgeId = dominantLedge.id;
+        piece.restAgeSeconds = 0;
+        const centerX = Math.max(32, Math.min(viewportW - 32, sumX / n));
+        piece.landedX = centerX;
+        piece.landedY = dominantLedge.top;
+        return true;
+      }
     }
   }
 
@@ -960,8 +1191,11 @@ export function stepPeeledTail(
     const threshold = Math.max(10, heldArcLen + 10);
 
     if (pullDist > threshold) {
-      const deltaPeel = Math.min(18, (pullDist - threshold) * 0.48);
-      if (deltaPeel > 0.35) {
+      const deltaPeel = Math.min(
+        TINSEL_PEEL_MAX_SPEED_PX_PER_SEC * dt,
+        (pullDist - threshold) * TINSEL_PEEL_PULL_GAIN * dt
+      );
+      if (deltaPeel > 0.01) {
         if (tail.end === 'upper') {
           tail.anchorY = Math.max(0, tail.anchorY - deltaPeel);
           rebuildTailNodes(tail, tail.origEdgeY - tail.anchorY);
@@ -978,16 +1212,18 @@ export function stepPeeledTail(
           }
         }
       }
-    } else if (tail.peeledLength < 2 && pullDist > 5) {
-      const initial = Math.min(10, pullDist);
-      if (tail.end === 'upper') {
-        tail.anchorY = Math.max(0, tail.anchorY - initial * 0.35);
-        rebuildTailNodes(tail, tail.origEdgeY - tail.anchorY);
-      } else {
-        tail.anchorY = Math.min(stripHeight, tail.anchorY + initial * 0.35);
-        rebuildTailNodes(tail, tail.anchorY - tail.origEdgeY);
+    } else if (tail.peeledLength < 2 && pullDist > 7) {
+      const initial = Math.min(96 * dt, (pullDist - 5) * 1.45 * dt);
+      if (initial > 0.01) {
+        if (tail.end === 'upper') {
+          tail.anchorY = Math.max(0, tail.anchorY - initial);
+          rebuildTailNodes(tail, tail.origEdgeY - tail.anchorY);
+        } else {
+          tail.anchorY = Math.min(stripHeight, tail.anchorY + initial);
+          rebuildTailNodes(tail, tail.anchorY - tail.origEdgeY);
+        }
+        peeledMore = true;
       }
-      peeledMore = true;
     }
   }
 

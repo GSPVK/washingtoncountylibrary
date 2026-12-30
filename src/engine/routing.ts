@@ -85,7 +85,12 @@ export function detectNotFoundPath(
       normalizedHash === '#/' ||
       normalizedHash === '#/guestbook' ||
       normalizedHash === '#/it-dept' ||
-      normalizedHash === '#/quiz'
+      normalizedHash === '#/quiz' ||
+      normalizedHash === '#/quotes' ||
+      normalizedHash === '#/catalog' ||
+      normalizedHash === '#/news' ||
+      normalizedHash === '#/contact' ||
+      normalizedHash === '#/site-map'
     ) {
       return null;
     }
@@ -137,7 +142,9 @@ export function detectNotFoundPath(
   return cleanPath;
 }
 
-export function detectHashSection(hash?: string): 'guestbook' | 'it-dept' | 'quiz' | null {
+export function detectHashSection(
+  hash?: string
+): 'guestbook' | 'it-dept' | 'quiz' | 'quotes' | 'catalog' | 'news' | 'contact' | 'site-map' | null {
   const currentHash =
     (hash ?? (typeof window !== 'undefined' ? window.location.hash : ''))
       .trim()
@@ -145,6 +152,11 @@ export function detectHashSection(hash?: string): 'guestbook' | 'it-dept' | 'qui
   if (currentHash === '#/guestbook') return 'guestbook';
   if (currentHash === '#/it-dept') return 'it-dept';
   if (currentHash === '#/quiz') return 'quiz';
+  if (currentHash === '#/quotes') return 'quotes';
+  if (currentHash === '#/catalog') return 'catalog';
+  if (currentHash === '#/news') return 'news';
+  if (currentHash === '#/contact') return 'contact';
+  if (currentHash === '#/site-map') return 'site-map';
   return null;
 }
 

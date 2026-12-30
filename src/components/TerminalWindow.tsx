@@ -32,6 +32,7 @@ interface TerminalWindowProps {
   onExitMonitor?: () => void;
   onRunWatchCommand?: (cmd: string) => string[];
   onExecuteInput: (input: string) => void;
+  onCancelInput?: (currentInput: string) => void;
   onSaveNano: (
     targetPath: string,
     content: string,
@@ -276,6 +277,7 @@ export function TerminalWindow({
   onExitMonitor,
   onRunWatchCommand,
   onExecuteInput,
+  onCancelInput,
   onSaveNano,
   onExitNano,
   onCloseThought,
@@ -285,12 +287,22 @@ export function TerminalWindow({
 }: TerminalWindowProps) {
   const [inputVal, setInputVal] = useState('');
   const [historyIdx, setHistoryIdx] = useState<number | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const confirmResetTimerRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const snowCanvasRef = useRef<HTMLCanvasElement>(null);
   const draggedSelectionRef = useRef(false);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmResetTimerRef.current !== null) {
+        window.clearTimeout(confirmResetTimerRef.current);
+      }
+    };
+  }, []);
 
   const isEcorpTheme =
     state.activeServer === 'BKUW300PS345672' ||
@@ -529,6 +541,24 @@ export function TerminalWindow({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.ctrlKey && (e.key === 'c' || e.key === 'C')) {
+      const hasInputSelection =
+        e.currentTarget.selectionStart !== null &&
+        e.currentTarget.selectionEnd !== null &&
+        e.currentTarget.selectionStart !== e.currentTarget.selectionEnd;
+      const hasWindowSelection =
+        typeof window !== 'undefined' && Boolean(window.getSelection()?.toString());
+      if (hasInputSelection || hasWindowSelection) {
+        return;
+      }
+      e.preventDefault();
+      const current = inputVal;
+      setInputVal('');
+      setHistoryIdx(null);
+      onCancelInput?.(current);
+      return;
+    }
+
     if (state.pendingPrompt) return;
 
     if (e.key === 'ArrowUp') {
@@ -667,18 +697,59 @@ export function TerminalWindow({
               View Ending
             </button>
           )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onResetGame();
-            }}
-            className="inline-flex items-center gap-1 border border-white/25 bg-black/25 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-black/45 whitespace-nowrap"
-          >
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
-            Reset
-          </button>
-          {state.activeServer === 'LIB-WEB-01' && (
+          {confirmReset ? (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (confirmResetTimerRef.current !== null) {
+                    window.clearTimeout(confirmResetTimerRef.current);
+                    confirmResetTimerRef.current = null;
+                  }
+                  setConfirmReset(false);
+                  onResetGame();
+                }}
+                className="inline-flex items-center gap-1 border border-[#fca5a5] bg-[#991b1b] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#b91c1c] whitespace-nowrap"
+              >
+                Confirm Reset
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (confirmResetTimerRef.current !== null) {
+                    window.clearTimeout(confirmResetTimerRef.current);
+                    confirmResetTimerRef.current = null;
+                  }
+                  setConfirmReset(false);
+                }}
+                className="inline-flex items-center gap-1 border border-white/25 bg-black/25 px-2 py-1 text-[11px] font-medium text-white hover:bg-black/45 whitespace-nowrap"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirmReset(true);
+                if (confirmResetTimerRef.current !== null) {
+                  window.clearTimeout(confirmResetTimerRef.current);
+                }
+                confirmResetTimerRef.current = window.setTimeout(() => {
+                  confirmResetTimerRef.current = null;
+                  setConfirmReset(false);
+                }, 5000);
+              }}
+              className="inline-flex items-center gap-1 border border-white/25 bg-black/25 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-black/45 whitespace-nowrap"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              Reset
+            </button>
+          )}
+          {(state.activeServer === 'LIB-WEB-01' || Boolean(state.ending)) && (
             <button
               type="button"
               onClick={(e) => {
@@ -824,14 +895,33 @@ export function TerminalWindow({
                 : 'border-t border-[#1f3452] bg-[#0e1726] text-[#9fb3c8]'
             }`}
           >
-            <span>
+            <span className="flex flex-wrap items-center gap-2">
               {isInstalling ? (
                 <>
                   Installing <code className="text-white">feelings</code> (1.04) ...
                 </>
               ) : isLiveStreaming ? (
                 <>
-                  Press <code className="text-white">Ctrl+C</code> to interrupt {streamLabel ?? 'stream'}
+                  <span>
+                    Press <code className="text-white">Ctrl+C</code> to interrupt {streamLabel ?? 'stream'}
+                  </span>
+                  {onStopPing && (
+                    <button
+                      type="button"
+                      data-testid="terminal-stop-stream"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStopPing();
+                      }}
+                      className={`cursor-pointer border px-2 py-0.5 text-[11px] font-semibold ${
+                        isEcorpTheme
+                          ? 'border-[#3b475c] bg-[#151b24] text-[#e2e8f0] hover:bg-[#1f2937]'
+                          : 'border-[#2b4c78] bg-[#132238] text-[#e2e8f0] hover:bg-[#1d3557]'
+                      }`}
+                    >
+                      ^C Stop
+                    </button>
+                  )}
                 </>
               ) : (
                 <>

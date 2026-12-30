@@ -87,6 +87,7 @@ function getService(state: GameState, unit: string) {
 function buildCs30Filter(state: GameState): Chain[] {
   const fail2ban = getService(state, 'fail2ban.service')?.activeState === 'active';
   const docker = getService(state, 'docker.service')?.activeState === 'active';
+  const postgres = getService(state, 'postgresql.service')?.activeState === 'active';
   const inputRules: Rule[] = [
     ...(fail2ban
       ? [
@@ -98,6 +99,9 @@ function buildCs30Filter(state: GameState): Chain[] {
     r('ACCEPT', 'all', 9204, 842110, { inIf: 'lo' }),
     r('ACCEPT', 'tcp', 1810, 248220, { source: '10.30.0.0/16', dport: 22 }),
     r('ACCEPT', 'icmp', 512, 43008, { source: '10.30.0.0/16', icmpType: 'echo-request' }),
+    ...(postgres
+      ? [r('ACCEPT', 'tcp', 1288, 92240, { source: '10.30.0.18/32', dport: 5432 })]
+      : []),
     r('ACCEPT', 'tcp', 48210, 32940112, { dport: 443 }),
     r('DROP', 'all', 1284, 94120),
   ];
@@ -125,8 +129,8 @@ function buildCs30Filter(state: GameState): Chain[] {
     {
       name: 'INPUT',
       policy: 'DROP',
-      policyPackets: 74,
-      policyBytes: 6220,
+      policyPackets: 0,
+      policyBytes: 0,
       rules: inputRules,
     },
     {
@@ -238,8 +242,8 @@ function buildLibFilter(state: GameState): Chain[] {
     {
       name: 'INPUT',
       policy: 'DROP',
-      policyPackets: 731,
-      policyBytes: 48210,
+      policyPackets: 0,
+      policyBytes: 0,
       rules: inputRules,
     },
     {
@@ -252,8 +256,8 @@ function buildLibFilter(state: GameState): Chain[] {
     {
       name: 'OUTPUT',
       policy: 'DROP',
-      policyPackets: 62,
-      policyBytes: 4128,
+      policyPackets: 0,
+      policyBytes: 0,
       rules: outputRules,
     },
   ];
@@ -450,7 +454,7 @@ function buildIptablesSave(state: GameState, tableFilter?: TableName): string[] 
   const version = cs30 ? '1.4.21' : '1.4.2';
   const stamp = cs30
     ? 'Tue Nov 17 02:16:00 2015'
-    : 'Tue Nov 17 02:14:15 2009';
+    : 'Tue Nov 17 02:14:15 2015';
   const tables: TableName[] = tableFilter ? [tableFilter] : ['filter', 'nat'];
   const lines: string[] = [];
   for (const table of tables) {
@@ -670,6 +674,11 @@ export function runIptablesSaveCommand(
         return error('iptables-save: Table does not exist (do you need to insmod?)');
       }
       tableFilter = value;
+    } else if (arg === '-h' || arg === '--help') {
+      return output([
+        'Usage: iptables-save [-c] [-t table]',
+        'Dump read-only iptables rules in iptables-restore format.',
+      ]);
     } else if (arg === '-c' || arg === '--counters') {
       continue;
     } else {

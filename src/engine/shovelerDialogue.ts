@@ -300,3 +300,12 @@ export function nextShovelerLine(
     },
   };
 }
+
+/**
+ * Mobile browsers frequently emit height-only resize events when hiding/showing
+ * the URL bar on scroll; only reset the snowbank cycle on meaningful width changes.
+ */
+export function shouldResetSnowCycleOnResize(prevWidth: number, nextWidth: number): boolean {
+  return Math.abs(nextWidth - prevWidth) > 2;
+}
+

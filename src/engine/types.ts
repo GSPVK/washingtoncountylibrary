@@ -152,6 +152,7 @@ export interface PendingPrompt {
   targetUser: string;
   targetHost?: string;
   pendingCommand?: string;
+  pendingPipelineParts?: string[];
   promptLabel: string;
 }
 
@@ -196,8 +197,11 @@ export interface GameState {
   consoleOpen: boolean;
   activeServer: ServerId;
   activeUser: string;
+  userStackByServer?: Record<ServerId, string[]>;
+  sshReturnByServer?: Partial<Record<ServerId, { server: ServerId; user: string }>>;
   sudoAuthenticatedServers: Record<string, boolean>;
   cwdByServer: Record<ServerId, string>;
+  oldCwdByServer?: Partial<Record<ServerId, string>>;
   filesystems: Record<ServerId, VfsNode>;
   services: Record<ServerId, Record<string, SystemdServiceState>>;
   commandHistory: string[];

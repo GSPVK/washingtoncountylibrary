@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   TINSEL_CLEANED_EVENT,
@@ -6,7 +6,9 @@ import {
   emitTinselDropped,
   emitTinselPickedUp,
   emitTinselState,
+  setTinselMotionPoints,
   type TinselCleanedDetail,
+  type TinselMotionPoint,
 } from '../engine/tinselEvents';
 import {
   applyPluckImpulse,
@@ -51,12 +53,14 @@ import {
   stepTinselChain,
   stepTinselWear,
   TINSEL_DRAG_ACTIVATE_PX,
+  TINSEL_PEEL_BOTTOM_HIT_PX,
   TINSEL_PEEL_EDGE_HIT_PX,
   TINSEL_PLUCK_VELOCITY_FACTOR,
   TINSEL_REGROW_DELAY_MS,
   TINSEL_TILE_HEIGHT,
   TinselChain,
   TinselDragState,
+  TinselLedge,
   TinselPeelEnd,
   TinselSide,
   TinselSparkle,
@@ -224,6 +228,7 @@ export function PortalTinsel() {
   const leftCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const shelfCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const leftBowRef = useRef<HTMLDivElement | null>(null);
   const rightBowRef = useRef<HTMLDivElement | null>(null);
   const leftHandleRef = useRef<HTMLDivElement | null>(null);
@@ -232,7 +237,8 @@ export function PortalTinsel() {
   const [draggingSide, setDraggingSide] = useState<TinselSide | null>(null);
   const [leftMotionState, setLeftMotionState] = useState<'idle' | 'dragging' | 'vibrating'>('idle');
   const [rightMotionState, setRightMotionState] = useState<'idle' | 'dragging' | 'vibrating'>('idle');
-  const [hasOverlay, setHasOverlay] = useState(false);
+  const [hasFixedOverlay, setHasFixedOverlay] = useState(false);
+  const [hasShelfOverlay, setHasShelfOverlay] = useState(false);
 
   const leftChainRef = useRef<TinselChain>(createTinselChain(1600));
   const rightChainRef = useRef<TinselChain>(createTinselChain(1600));
@@ -260,6 +266,7 @@ export function PortalTinsel() {
     right: null,
   });
   const fallbackTimersRef = useRef<Map<string, number>>(new Map());
+  const activeTailVisibilityRef = useRef(false);
 
   const rafRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number>(0);
@@ -268,6 +275,7 @@ export function PortalTinsel() {
   const lastPointerRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const cursorPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const starPathRef = useRef<Path2D | null>(null);
+  const ledgeRectsRef = useRef<Map<string, TinselLedge>>(new Map());
 
   const getCarriedPiece = useCallback((): LooseTinselPiece | null => {
     const list = loosePiecesRef.current;
@@ -286,12 +294,97 @@ export function PortalTinsel() {
   }, []);
 
   const syncOverlayVisibility = useCallback(() => {
-    const needed =
-      loosePiecesRef.current.length > 0 ||
-      hasVisibleDanglingTail() ||
-      looseSparklesRef.current.length > 0;
-    setHasOverlay((prev) => (prev === needed ? prev : needed));
+    const pieces = loosePiecesRef.current;
+    let hasShelfPiece = false;
+    let hasViewportPiece = false;
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i];
+      if (p.phase === 'resting' && p.restingSurface === 'ledge') {
+        hasShelfPiece = true;
+      } else {
+        hasViewportPiece = true;
+      }
+    }
+    const hasActiveDanglingTail = (() => {
+      if (peelDragRef.current) return true;
+      for (const tails of [leftTailsRef.current, rightTailsRef.current]) {
+        for (const tail of [tails.upper, tails.lower]) {
+          if (tail && !tail.detached && tail.active) return true;
+        }
+      }
+      return false;
+    })();
+    const needShelf = hasShelfPiece || hasVisibleDanglingTail();
+    const needFixed =
+      hasViewportPiece ||
+      looseSparklesRef.current.length > 0 ||
+      dragRef.current !== null ||
+      hasActiveDanglingTail;
+    setHasShelfOverlay((prev) => (prev === needShelf ? prev : needShelf));
+    setHasFixedOverlay((prev) => (prev === needFixed ? prev : needFixed));
   }, [hasVisibleDanglingTail]);
+
+  const readLedgesAndSyncRestingPieces = useCallback((): {
+    ledges: TinselLedge[];
+    wokeAny: boolean;
+  } => {
+    const els = document.querySelectorAll<HTMLElement>('[data-snow-ledge]');
+    const prevMap = ledgeRectsRef.current;
+    const nextMap = new Map<string, TinselLedge>();
+    const ledges: TinselLedge[] = [];
+
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 28 || rect.height < 4) continue;
+      const id = el.dataset.snowLedge || `ledge-${i}`;
+      const ledge: TinselLedge = {
+        id,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+      };
+      nextMap.set(id, ledge);
+      ledges.push(ledge);
+    }
+
+    let wokeAny = false;
+    const pieces = loosePiecesRef.current;
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i];
+      if (piece.phase !== 'resting' || piece.restingSurface !== 'ledge' || !piece.restingLedgeId) {
+        continue;
+      }
+      const curr = nextMap.get(piece.restingLedgeId);
+      if (!curr) {
+        piece.phase = 'falling';
+        piece.restingSurface = null;
+        piece.restingLedgeId = null;
+        piece.restAgeSeconds = 0;
+        piece.floorContactSeconds = 0;
+        wokeAny = true;
+        continue;
+      }
+      const prev = prevMap.get(piece.restingLedgeId);
+      if (prev) {
+        const dx = curr.left - prev.left;
+        const dy = curr.top - prev.top;
+        if (dx !== 0 || dy !== 0) {
+          for (let k = 0; k < piece.nodes.length; k++) {
+            piece.nodes[k].x += dx;
+            piece.nodes[k].y += dy;
+            piece.nodes[k].px += dx;
+            piece.nodes[k].py += dy;
+          }
+          piece.landedX += dx;
+          piece.landedY += dy;
+        }
+      }
+    }
+
+    ledgeRectsRef.current = nextMap;
+    return { ledges, wokeAny };
+  }, []);
 
   const getGeometry = useCallback((): ShellGeometry | null => {
     const shell = anchorRef.current?.parentElement;
@@ -372,11 +465,14 @@ export function PortalTinsel() {
           return;
         }
 
-        const origTop = Math.max(34, Math.min(height - 170, data.origGapTopY ?? height * 0.3));
-        const origBottom = Math.max(
-          origTop + 60,
-          Math.min(height - 28, data.origGapBottomY ?? origTop + 148)
-        );
+        const maxOrigTop = Boolean(data.lowerDetached) ? height : height - 170;
+        const origTop = Math.max(34, Math.min(maxOrigTop, data.origGapTopY ?? height * 0.3));
+        const origBottom = Boolean(data.lowerDetached)
+          ? Math.min(height, Math.max(origTop, data.origGapBottomY ?? height))
+          : Math.max(
+              origTop + 60,
+              Math.min(height - 28, data.origGapBottomY ?? origTop + 148)
+            );
         tear.phase = 'peeling';
         tear.gapTopY = origTop;
         tear.gapBottomY = origBottom;
@@ -802,7 +898,243 @@ export function PortalTinsel() {
     []
   );
 
-  // Full-viewport overlay: renders ALL loose pieces AND ALL dangling/peeling tails with ZERO clipping!
+  const drawGluedStripContent = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      side: TinselSide,
+      chain: TinselChain,
+      tear: TinselTearState,
+      tails: SideTails,
+      restX: number,
+      stripTopY: number,
+      scaleX: number,
+      alpha: number
+    ) => {
+      if (!starPathRef.current && typeof Path2D !== 'undefined') {
+        starPathRef.current = new Path2D(HOLLOW_STAR_SVG_PATH);
+      }
+      const starPath = starPathRef.current;
+
+      const isLeft = side === 'left';
+      const tileOffsetY = isLeft ? 0 : 44;
+      const mirrorX = isLeft ? 1 : -1;
+      const minVisY = 0;
+      const maxVisY = chain.height;
+      const firstTileIdx = Math.floor((minVisY - tileOffsetY) / TINSEL_TILE_HEIGHT) - 1;
+      const lastTileIdx = Math.ceil((maxVisY - tileOffsetY) / TINSEL_TILE_HEIGHT) + 1;
+
+      const gluedRanges = getGluedRanges(tear, tails, chain.height);
+      if (gluedRanges.length === 0) return;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      drawStars(
+        ctx,
+        BACK_STARS,
+        chain,
+        gluedRanges,
+        restX,
+        stripTopY,
+        tileOffsetY,
+        firstTileIdx,
+        lastTileIdx,
+        minVisY,
+        maxVisY,
+        mirrorX,
+        scaleX,
+        starPath,
+        alpha
+      );
+
+      const drawSpineSegment = (fromY: number, toY: number, segAlpha: number) => {
+        if (toY <= fromY) return;
+        ctx.save();
+        ctx.globalAlpha = segAlpha;
+        ctx.beginPath();
+        ctx.moveTo(restX + sampleChainOffset(chain, fromY), stripTopY + fromY);
+        for (let i = 0; i < chain.nodes.length; i++) {
+          const node = chain.nodes[i];
+          if (node.y <= fromY || node.y >= toY) continue;
+          ctx.lineTo(restX + node.dx, stripTopY + node.y);
+        }
+        ctx.lineTo(restX + sampleChainOffset(chain, toY), stripTopY + toY);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#3f1b07';
+        ctx.lineWidth = 4.0 * scaleX;
+        ctx.stroke();
+
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = '#e59936';
+        ctx.lineWidth = 1.35 * scaleX;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      };
+
+      for (let r = 0; r < gluedRanges.length; r++) {
+        drawSpineSegment(gluedRanges[r][0], gluedRanges[r][1], alpha);
+      }
+
+      drawStrandBatches(ctx, UNDER_BATCHES, chain, gluedRanges, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, minVisY, maxVisY, mirrorX, scaleX);
+      drawStrandBatches(ctx, MID_BATCHES, chain, gluedRanges, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, minVisY, maxVisY, mirrorX, scaleX);
+      drawStrandBatches(ctx, WISP_BATCHES, chain, gluedRanges, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, minVisY, maxVisY, mirrorX, scaleX);
+
+      // Regrow fade-in (only when user hasn't started peeling)
+      if (tear.phase === 'regrowing' && tear.regrowProgress > 0.02) {
+        const gapRange: Array<[number, number]> = [[tear.gapTopY, tear.gapBottomY]];
+        ctx.save();
+        ctx.globalAlpha = alpha * tear.regrowProgress;
+        drawSpineSegment(tear.gapTopY, tear.gapBottomY, alpha * tear.regrowProgress);
+        drawStrandBatches(ctx, UNDER_BATCHES, chain, gapRange, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, tear.gapTopY, tear.gapBottomY, mirrorX, scaleX);
+        drawStrandBatches(ctx, MID_BATCHES, chain, gapRange, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, tear.gapTopY, tear.gapBottomY, mirrorX, scaleX);
+        drawStrandBatches(ctx, WISP_BATCHES, chain, gapRange, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, tear.gapTopY, tear.gapBottomY, mirrorX, scaleX);
+        ctx.restore();
+      }
+
+      drawStars(
+        ctx,
+        FRONT_STARS,
+        chain,
+        gluedRanges,
+        restX,
+        stripTopY,
+        tileOffsetY,
+        firstTileIdx,
+        lastTileIdx,
+        minVisY,
+        maxVisY,
+        mirrorX,
+        scaleX,
+        starPath,
+        alpha
+      );
+
+      ctx.fillStyle = 'rgba(255, 246, 228, 0.78)';
+      ctx.beginPath();
+      for (let tIdx = firstTileIdx; tIdx <= lastTileIdx; tIdx++) {
+        const tileTop = tileOffsetY + tIdx * TINSEL_TILE_HEIGHT;
+        for (let g = 0; g < GLINT_Y_OFFSETS.length; g++) {
+          const localY = tileTop + GLINT_Y_OFFSETS[g];
+          if (localY < minVisY || localY > maxVisY) continue;
+          if (!isInVisibleRanges(gluedRanges, localY)) continue;
+          const gx = restX + sampleChainOffset(chain, localY) + GLINT_X_OFFSETS[g] * 0.72 * mirrorX * scaleX;
+          const gy = stripTopY + localY;
+          const r = 0.7 * scaleX;
+          ctx.moveTo(gx + r, gy);
+          ctx.arc(gx, gy, r, 0, Math.PI * 2);
+        }
+      }
+      ctx.fill();
+      ctx.restore();
+    },
+    [drawStars, drawStrandBatches, getGluedRanges]
+  );
+
+  // Document-absolute shelf canvas: renders shelf-resting pieces & dangling tails locked to DOM shelves with ZERO scroll lag!
+  const drawShelfCanvas = useCallback(
+    (geom: ShellGeometry) => {
+      const canvas = shelfCanvasRef.current;
+      if (!canvas) return;
+
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
+      const docClientW = document.documentElement.clientWidth || window.innerWidth;
+      const docLeft = Math.max(0, Math.floor(geom.shellRect.left + scrollX - 140));
+      const docRight = Math.min(
+        docClientW + scrollX,
+        Math.ceil(geom.shellRect.right + scrollX + 140)
+      );
+      const docTop = Math.max(0, Math.floor(geom.shellRect.top + scrollY - 50));
+      const docBottom = Math.ceil(geom.shellRect.bottom + scrollY + 18);
+
+      const cssW = Math.max(1, docRight - docLeft);
+      const cssH = Math.max(1, docBottom - docTop);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const targetW = Math.round(cssW * dpr);
+      const targetH = Math.round(cssH * dpr);
+
+      canvas.style.left = `${docLeft}px`;
+      canvas.style.top = `${docTop}px`;
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      if (!starPathRef.current && typeof Path2D !== 'undefined') {
+        starPathRef.current = new Path2D(HOLLOW_STAR_SVG_PATH);
+      }
+      const starPath = starPathRef.current;
+
+      const originViewportX = docLeft - scrollX;
+      const originViewportY = docTop - scrollY;
+
+      // 1. Dangling / actively peeled tails from both sides
+      const overlayMountedForActive = Boolean(overlayCanvasRef.current);
+      const activePeelDrag = peelDragRef.current;
+      for (const side of ['left', 'right'] as const) {
+        const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
+        const alpha = side === 'left' ? leftAlphaRef.current : rightAlphaRef.current;
+        const restX = (side === 'left' ? geom.leftX : geom.rightX) - originViewportX;
+        const stripTopY = geom.topY - originViewportY;
+
+        for (const end of ['upper', 'lower'] as const) {
+          const tail = tails[end];
+          if (!tail || tail.detached || tail.peeledLength <= 1) continue;
+          // Active/swinging tails are drawn on the full-viewport overlay so they never clip.
+          // Keep a shelf-canvas fallback while the overlay canvas hasn't mounted yet.
+          const renderedOnOverlay =
+            overlayMountedForActive &&
+            ((activePeelDrag?.side === side && activePeelDrag?.end === end) || tail.active);
+          if (renderedOnOverlay) continue;
+          drawRibbonAlongNodes(
+            ctx,
+            tail.nodes,
+            tail.peeledLength,
+            tail.segmentLen,
+            restX,
+            stripTopY,
+            side,
+            geom.scaleX,
+            starPath,
+            alpha
+          );
+        }
+      }
+
+      // 2. All shelf-resting pieces (pixel-locked to DOM shelves)
+      const pieces = loosePiecesRef.current;
+      for (let i = 0; i < pieces.length; i++) {
+        const piece = pieces[i];
+        if (piece.phase !== 'resting' || piece.restingSurface !== 'ledge') continue;
+        drawRibbonAlongNodes(
+          ctx,
+          piece.nodes,
+          piece.length,
+          piece.segmentLen,
+          -originViewportX,
+          -originViewportY,
+          piece.side,
+          geom.scaleX,
+          starPath,
+          piece.opacity
+        );
+      }
+    },
+    [drawRibbonAlongNodes]
+  );
+
+  // Full-viewport overlay: renders carried / falling / floor-resting pieces & sparkles (and shelf fallback before shelfCanvas mounts)
   const drawOverlayCanvas = useCallback(
     (geom: ShellGeometry) => {
       const canvas = overlayCanvasRef.current;
@@ -829,36 +1161,76 @@ export function PortalTinsel() {
         starPathRef.current = new Path2D(HOLLOW_STAR_SVG_PATH);
       }
       const starPath = starPathRef.current;
+      const shelfCanvasMounted = Boolean(shelfCanvasRef.current);
 
-      // 1. Dangling / actively peeled tails from both sides (unclipped!)
+      // 1. Dangling tails fallback ONLY if shelfCanvas hasn't mounted yet
+      if (!shelfCanvasMounted) {
+        for (const side of ['left', 'right'] as const) {
+          const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
+          const alpha = side === 'left' ? leftAlphaRef.current : rightAlphaRef.current;
+          const restX = side === 'left' ? geom.leftX : geom.rightX;
+          const stripTopY = geom.topY;
+
+          if (tails.upper && !tails.upper.detached && tails.upper.peeledLength > 1) {
+            drawRibbonAlongNodes(
+              ctx,
+              tails.upper.nodes,
+              tails.upper.peeledLength,
+              tails.upper.segmentLen,
+              restX,
+              stripTopY,
+              side,
+              geom.scaleX,
+              starPath,
+              alpha
+            );
+          }
+          if (tails.lower && !tails.lower.detached && tails.lower.peeledLength > 1) {
+            drawRibbonAlongNodes(
+              ctx,
+              tails.lower.nodes,
+              tails.lower.peeledLength,
+              tails.lower.segmentLen,
+              restX,
+              stripTopY,
+              side,
+              geom.scaleX,
+              starPath,
+              alpha
+            );
+          }
+        }
+      }
+
+      // 1b. Active strip drag / active peeled or swinging tails: full-viewport, never clipped
+      const drag = dragRef.current;
+      if (drag) {
+        const side = drag.side;
+        const chain = side === 'left' ? leftChainRef.current : rightChainRef.current;
+        const tear = side === 'left' ? leftTearRef.current : rightTearRef.current;
+        const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
+        const alpha = side === 'left' ? leftAlphaRef.current : rightAlphaRef.current;
+        const restX = side === 'left' ? geom.leftX : geom.rightX;
+        drawGluedStripContent(ctx, side, chain, tear, tails, restX, geom.topY, geom.scaleX, alpha);
+      }
+      const peelDrag = peelDragRef.current;
       for (const side of ['left', 'right'] as const) {
         const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
         const alpha = side === 'left' ? leftAlphaRef.current : rightAlphaRef.current;
         const restX = side === 'left' ? geom.leftX : geom.rightX;
-        const stripTopY = geom.topY;
-
-        if (tails.upper && !tails.upper.detached && tails.upper.peeledLength > 1) {
+        for (const end of ['upper', 'lower'] as const) {
+          const tail = tails[end];
+          if (!tail || tail.detached || tail.peeledLength <= 1) continue;
+          const isActivePeel =
+            peelDrag?.side === side && peelDrag?.end === end;
+          if (!isActivePeel && !tail.active) continue;
           drawRibbonAlongNodes(
             ctx,
-            tails.upper.nodes,
-            tails.upper.peeledLength,
-            tails.upper.segmentLen,
+            tail.nodes,
+            tail.peeledLength,
+            tail.segmentLen,
             restX,
-            stripTopY,
-            side,
-            geom.scaleX,
-            starPath,
-            alpha
-          );
-        }
-        if (tails.lower && !tails.lower.detached && tails.lower.peeledLength > 1) {
-          drawRibbonAlongNodes(
-            ctx,
-            tails.lower.nodes,
-            tails.lower.peeledLength,
-            tails.lower.segmentLen,
-            restX,
-            stripTopY,
+            geom.topY,
             side,
             geom.scaleX,
             starPath,
@@ -867,10 +1239,13 @@ export function PortalTinsel() {
         }
       }
 
-      // 2. All loose carried / falling / resting pieces
+      // 2. Viewport-space loose pieces (carried / falling / floor-resting)
       const pieces = loosePiecesRef.current;
       for (let i = 0; i < pieces.length; i++) {
         const piece = pieces[i];
+        if (shelfCanvasMounted && piece.phase === 'resting' && piece.restingSurface === 'ledge') {
+          continue;
+        }
         drawRibbonAlongNodes(
           ctx,
           piece.nodes,
@@ -888,10 +1263,10 @@ export function PortalTinsel() {
       // 3. Overlay sparkles
       drawSparkles(ctx, looseSparklesRef.current, 0, vh);
     },
-    [drawRibbonAlongNodes, drawSparkles]
+    [drawGluedStripContent, drawRibbonAlongNodes, drawSparkles]
   );
 
-  // Side canvases draw ONLY glued strips (zero scroll lag & zero scroll listeners when idle!)
+  // Side canvases draw static glued strips (active drag/peel is promoted to the full-viewport overlay so it never clips)
   const renderSideCanvas = useCallback(
     (
       canvas: HTMLCanvasElement | null,
@@ -903,7 +1278,8 @@ export function PortalTinsel() {
       restEdgeViewportX: number,
       stripTopViewportY: number,
       scaleX: number,
-      alpha: number
+      alpha: number,
+      includeGlued = true
     ) => {
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
@@ -927,129 +1303,13 @@ export function PortalTinsel() {
       const restX = restEdgeViewportX - rect.left;
       const stripTopY = stripTopViewportY - rect.top;
 
-      if (!starPathRef.current && typeof Path2D !== 'undefined') {
-        starPathRef.current = new Path2D(HOLLOW_STAR_SVG_PATH);
-      }
-      const starPath = starPathRef.current;
-
-      const isLeft = side === 'left';
-      const tileOffsetY = isLeft ? 0 : 44;
-      const mirrorX = isLeft ? 1 : -1;
-      const minVisY = 0;
-      const maxVisY = chain.height;
-      const firstTileIdx = Math.floor((minVisY - tileOffsetY) / TINSEL_TILE_HEIGHT) - 1;
-      const lastTileIdx = Math.ceil((maxVisY - tileOffsetY) / TINSEL_TILE_HEIGHT) + 1;
-
-      const gluedRanges = getGluedRanges(tear, tails, chain.height);
-
-      if (gluedRanges.length > 0) {
-        ctx.save();
-        ctx.globalAlpha = alpha;
-
-        drawStars(
-          ctx,
-          BACK_STARS,
-          chain,
-          gluedRanges,
-          restX,
-          stripTopY,
-          tileOffsetY,
-          firstTileIdx,
-          lastTileIdx,
-          minVisY,
-          maxVisY,
-          mirrorX,
-          scaleX,
-          starPath,
-          alpha
-        );
-
-        const drawSpineSegment = (fromY: number, toY: number, segAlpha: number) => {
-          if (toY <= fromY) return;
-          ctx.save();
-          ctx.globalAlpha = segAlpha;
-          ctx.beginPath();
-          ctx.moveTo(restX + sampleChainOffset(chain, fromY), stripTopY + fromY);
-          for (let i = 0; i < chain.nodes.length; i++) {
-            const node = chain.nodes[i];
-            if (node.y <= fromY || node.y >= toY) continue;
-            ctx.lineTo(restX + node.dx, stripTopY + node.y);
-          }
-          ctx.lineTo(restX + sampleChainOffset(chain, toY), stripTopY + toY);
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = '#3f1b07';
-          ctx.lineWidth = 4.0 * scaleX;
-          ctx.stroke();
-
-          ctx.setLineDash([3, 3]);
-          ctx.strokeStyle = '#e59936';
-          ctx.lineWidth = 1.35 * scaleX;
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.restore();
-        };
-
-        for (let r = 0; r < gluedRanges.length; r++) {
-          drawSpineSegment(gluedRanges[r][0], gluedRanges[r][1], alpha);
-        }
-
-        drawStrandBatches(ctx, UNDER_BATCHES, chain, gluedRanges, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, minVisY, maxVisY, mirrorX, scaleX);
-        drawStrandBatches(ctx, MID_BATCHES, chain, gluedRanges, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, minVisY, maxVisY, mirrorX, scaleX);
-        drawStrandBatches(ctx, WISP_BATCHES, chain, gluedRanges, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, minVisY, maxVisY, mirrorX, scaleX);
-
-        // Regrow fade-in (only when user hasn't started peeling)
-        if (tear.phase === 'regrowing' && tear.regrowProgress > 0.02) {
-          const gapRange: Array<[number, number]> = [[tear.gapTopY, tear.gapBottomY]];
-          ctx.save();
-          ctx.globalAlpha = alpha * tear.regrowProgress;
-          drawSpineSegment(tear.gapTopY, tear.gapBottomY, alpha * tear.regrowProgress);
-          drawStrandBatches(ctx, UNDER_BATCHES, chain, gapRange, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, tear.gapTopY, tear.gapBottomY, mirrorX, scaleX);
-          drawStrandBatches(ctx, MID_BATCHES, chain, gapRange, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, tear.gapTopY, tear.gapBottomY, mirrorX, scaleX);
-          drawStrandBatches(ctx, WISP_BATCHES, chain, gapRange, restX, stripTopY, tileOffsetY, firstTileIdx, lastTileIdx, tear.gapTopY, tear.gapBottomY, mirrorX, scaleX);
-          ctx.restore();
-        }
-
-        drawStars(
-          ctx,
-          FRONT_STARS,
-          chain,
-          gluedRanges,
-          restX,
-          stripTopY,
-          tileOffsetY,
-          firstTileIdx,
-          lastTileIdx,
-          minVisY,
-          maxVisY,
-          mirrorX,
-          scaleX,
-          starPath,
-          alpha
-        );
-
-        ctx.fillStyle = 'rgba(255, 246, 228, 0.78)';
-        ctx.beginPath();
-        for (let tIdx = firstTileIdx; tIdx <= lastTileIdx; tIdx++) {
-          const tileTop = tileOffsetY + tIdx * TINSEL_TILE_HEIGHT;
-          for (let g = 0; g < GLINT_Y_OFFSETS.length; g++) {
-            const localY = tileTop + GLINT_Y_OFFSETS[g];
-            if (localY < minVisY || localY > maxVisY) continue;
-            if (!isInVisibleRanges(gluedRanges, localY)) continue;
-            const gx = restX + sampleChainOffset(chain, localY) + GLINT_X_OFFSETS[g] * 0.72 * mirrorX * scaleX;
-            const gy = stripTopY + localY;
-            const r = 0.7 * scaleX;
-            ctx.moveTo(gx + r, gy);
-            ctx.arc(gx, gy, r, 0, Math.PI * 2);
-          }
-        }
-        ctx.fill();
-        ctx.restore();
+      if (includeGlued) {
+        drawGluedStripContent(ctx, side, chain, tear, tails, restX, stripTopY, scaleX, alpha);
       }
 
       drawSparkles(ctx, sparkles, stripTopY, cssH);
     },
-    [drawSparkles, drawStars, drawStrandBatches, getGluedRanges]
+    [drawGluedStripContent, drawSparkles]
   );
 
   const renderFrame = useCallback(
@@ -1059,6 +1319,7 @@ export function PortalTinsel() {
       syncChainHeights(geom.height);
       hydrateFromStorage(geom.height);
 
+      const activeDragSide = overlayCanvasRef.current ? dragRef.current?.side ?? null : null;
       renderSideCanvas(
         leftCanvasRef.current,
         'left',
@@ -1069,7 +1330,8 @@ export function PortalTinsel() {
         geom.leftX,
         geom.topY,
         geom.scaleX,
-        leftAlphaRef.current
+        leftAlphaRef.current,
+        activeDragSide !== 'left'
       );
       renderSideCanvas(
         rightCanvasRef.current,
@@ -1081,13 +1343,16 @@ export function PortalTinsel() {
         geom.rightX,
         geom.topY,
         geom.scaleX,
-        rightAlphaRef.current
+        rightAlphaRef.current,
+        activeDragSide !== 'right'
       );
       syncBowTransforms(geom, repositionBows);
+      drawShelfCanvas(geom);
       drawOverlayCanvas(geom);
     },
     [
       drawOverlayCanvas,
+      drawShelfCanvas,
       getGeometry,
       hydrateFromStorage,
       renderSideCanvas,
@@ -1323,6 +1588,7 @@ export function PortalTinsel() {
     settleChain(leftChainRef.current);
     settleChain(rightChainRef.current);
     loosePiecesRef.current = [];
+    setTinselMotionPoints([]);
     syncOverlayVisibility();
 
     spawnSparklesAt('left', 40, 8, -40);
@@ -1441,6 +1707,25 @@ export function PortalTinsel() {
         }
       }
 
+      let hasActiveTailNow = Boolean(peelDragRef.current);
+      if (!hasActiveTailNow) {
+        for (const side of ['left', 'right'] as const) {
+          const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
+          for (const end of ['upper', 'lower'] as const) {
+            const tail = tails[end];
+            if (tail && !tail.detached && tail.active) {
+              hasActiveTailNow = true;
+              break;
+            }
+          }
+          if (hasActiveTailNow) break;
+        }
+      }
+      if (activeTailVisibilityRef.current !== hasActiveTailNow) {
+        activeTailVisibilityRef.current = hasActiveTailNow;
+        syncOverlayVisibility();
+      }
+
       // Step flying silver bows
       const leftBowFlying = stepBowFlight(
         leftBowFlightRef.current,
@@ -1455,10 +1740,12 @@ export function PortalTinsel() {
         window.innerHeight
       );
 
-      // Step ALL loose carried / falling / resting pieces
+      // Step ALL loose carried / falling / resting pieces against shelves and floor
+      const { ledges } = readLedgesAndSyncRestingPieces();
       let anyLooseAnimating = false;
       const pieces = loosePiecesRef.current;
       let removedAnyPiece = false;
+      let surfaceTransitioned = false;
       for (let i = pieces.length - 1; i >= 0; i--) {
         const piece = pieces[i];
         const justLanded = stepLoosePiece(
@@ -1467,18 +1754,22 @@ export function PortalTinsel() {
           cursorPosRef.current.x,
           cursorPosRef.current.y,
           window.innerWidth,
-          window.innerHeight
+          window.innerHeight,
+          ledges
         );
         if (justLanded) {
+          surfaceTransitioned = true;
+          const surface = piece.restingSurface === 'ledge' ? 'ledge' : 'floor';
           emitTinselDropped({
             id: piece.id,
             side: piece.side,
             x: piece.landedX,
             y: piece.landedY,
             kind: piece.kind,
+            surface,
           });
           const snowActive = Boolean(document.querySelector('[data-snow-layer="drifts"]'));
-          if (!snowActive) {
+          if (!snowActive && surface !== 'ledge') {
             const existing = fallbackTimersRef.current.get(piece.id);
             if (existing !== undefined) window.clearTimeout(existing);
             const timerId = window.setTimeout(() => {
@@ -1507,9 +1798,79 @@ export function PortalTinsel() {
           anyLooseAnimating = true;
         }
       }
-      if (removedAnyPiece) {
+      if (removedAnyPiece || surfaceTransitioned) {
         syncOverlayVisibility();
       }
+
+      // Publish dense moving tinsel points so SnowfallOverlay blows snow & feather-dusts shelves cleanly
+      const motionPoints: TinselMotionPoint[] = [];
+      const pushSampledNode = (
+        x: number,
+        y: number,
+        px: number,
+        py: number,
+        minSpeed = 12
+      ): { vx: number; vy: number } | null => {
+        const vx = Math.max(-900, Math.min(900, (x - px) / dt));
+        const vy = Math.max(-900, Math.min(900, (y - py) / dt));
+        if (vx * vx + vy * vy >= minSpeed * minSpeed) {
+          motionPoints.push({ x, y, vx, vy, duster: true });
+          return { vx, vy };
+        }
+        return null;
+      };
+
+      for (let i = 0; i < pieces.length; i++) {
+        const piece = pieces[i];
+        if (piece.phase !== 'carried' && piece.phase !== 'falling') continue;
+        const nodes = piece.nodes;
+        const n = nodes.length;
+        if (n < 2) continue;
+        const minSpeed = piece.phase === 'carried' ? 10 : 18;
+        let prevSampled: { vx: number; vy: number } | null = null;
+        for (let idx = 0; idx < n; idx++) {
+          const nd = nodes[idx];
+          const pushed = pushSampledNode(nd.x, nd.y, nd.px, nd.py, minSpeed);
+          if (idx > 0 && (pushed || prevSampled)) {
+            const prevNd = nodes[idx - 1];
+            const segDist = Math.hypot(nd.x - prevNd.x, nd.y - prevNd.y);
+            if (segDist > 10) {
+              const mx = (prevNd.x + nd.x) * 0.5;
+              const my = (prevNd.y + nd.y) * 0.5;
+              const mpx = (prevNd.px + nd.px) * 0.5;
+              const mpy = (prevNd.py + nd.py) * 0.5;
+              pushSampledNode(mx, my, mpx, mpy, minSpeed * 0.8);
+            }
+          }
+          prevSampled = pushed;
+        }
+      }
+
+      if (geom) {
+        for (const side of ['left', 'right'] as const) {
+          const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
+          const restEdgeX = side === 'left' ? geom.leftX : geom.rightX;
+          for (const end of ['upper', 'lower'] as const) {
+            const tail = tails[end];
+            if (!tail || tail.detached || tail.nodes.length < 2) continue;
+            const isPeelingThis = peelDrag?.side === side && peelDrag.end === end;
+            if (!tail.active && !isPeelingThis) continue;
+            const nodes = tail.nodes;
+            const n = nodes.length;
+            for (let idx = 1; idx < n; idx++) {
+              const nd = nodes[idx];
+              pushSampledNode(
+                restEdgeX + nd.x,
+                geom.topY + nd.y,
+                restEdgeX + nd.px,
+                geom.topY + nd.py,
+                14
+              );
+            }
+          }
+        }
+      }
+      setTinselMotionPoints(motionPoints);
 
       if (leftSparklesRef.current.length > 0) {
         leftSparklesRef.current = stepSparkles(leftSparklesRef.current, dt);
@@ -1601,6 +1962,7 @@ export function PortalTinsel() {
       } else {
         settleChain(leftChainRef.current);
         settleChain(rightChainRef.current);
+        setTinselMotionPoints([]);
         rafRef.current = null;
         lastFrameTimeRef.current = 0;
         renderFrame(false);
@@ -1611,6 +1973,7 @@ export function PortalTinsel() {
       ensureAnimating,
       getCarriedPiece,
       getGeometry,
+      readLedgesAndSyncRestingPieces,
       renderFrame,
       scheduleRegrow,
       spawnSparklesAt,
@@ -1752,6 +2115,20 @@ export function PortalTinsel() {
         }
       }
 
+      // Priority 3: intact tinsel can be peeled directly from the very bottom edge (no middle rip needed)
+      if (tear.phase === 'intact' && localY >= geom.height - TINSEL_PEEL_BOTTOM_HIT_PX) {
+        if (e.pointerType === 'mouse') e.preventDefault();
+        tear.phase = 'peeling';
+        tear.wearSeconds = 0;
+        tear.gapTopY = geom.height;
+        tear.gapBottomY = geom.height;
+        tear.regrowProgress = 0;
+        tails.upper = createPeeledTail('upper', geom.height, geom.height, false);
+        tails.lower = createPeeledTail('lower', geom.height, geom.height, true);
+        startPeelDrag(side, 'upper', e, 0);
+        return;
+      }
+
       if (e.pointerType === 'mouse') {
         e.preventDefault();
       }
@@ -1776,6 +2153,7 @@ export function PortalTinsel() {
       }
 
       spawnSparklesAt(side, localY, 2, 0);
+      syncOverlayVisibility();
       ensureAnimating();
     },
     [
@@ -1787,6 +2165,7 @@ export function PortalTinsel() {
       spawnSparklesAt,
       startPeelDrag,
       syncChainHeights,
+      syncOverlayVisibility,
     ]
   );
 
@@ -1826,25 +2205,89 @@ export function PortalTinsel() {
     };
   }, [ensureAnimating, restoreAllTinsel, scheduleRegrow]);
 
-  // Repaint full-viewport overlay on scroll ONLY while peeled tails or loose pieces are actually mounted!
+  // Keep viewport hit-testing in sync on scroll WITHOUT redrawing shelfCanvasRef (which scrolls natively with DOM!),
+  // and redraw fixed overlayCanvasRef / resize / tab layout changes cleanly.
   useEffect(() => {
-    if (!hasOverlay) return;
-    const onScroll = () => {
-      const geom = getGeometry();
-      if (geom) drawOverlayCanvas(geom);
+    if (!hasShelfOverlay && !hasFixedOverlay) return;
+    readLedgesAndSyncRestingPieces();
+    const onScrollSync = () => {
+      const { wokeAny } = readLedgesAndSyncRestingPieces();
+      if (hasFixedOverlay) {
+        const geom = getGeometry();
+        if (geom) drawOverlayCanvas(geom);
+      }
+      if (wokeAny) ensureAnimating();
     };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, [drawOverlayCanvas, getGeometry, hasOverlay]);
+    const onLayoutSync = () => {
+      const { wokeAny } = readLedgesAndSyncRestingPieces();
+      const geom = getGeometry();
+      if (geom) {
+        if (hasShelfOverlay) drawShelfCanvas(geom);
+        if (hasFixedOverlay) drawOverlayCanvas(geom);
+      }
+      if (wokeAny) ensureAnimating();
+    };
+    window.addEventListener('scroll', onScrollSync, { passive: true });
+    window.addEventListener('resize', onLayoutSync);
+    let mutTimer: number | null = null;
+    const mutationObserver =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            if (mutTimer !== null) return;
+            mutTimer = window.setTimeout(() => {
+              mutTimer = null;
+              onLayoutSync();
+            }, 45);
+          })
+        : null;
+    mutationObserver?.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      window.removeEventListener('scroll', onScrollSync);
+      window.removeEventListener('resize', onLayoutSync);
+      mutationObserver?.disconnect();
+      if (mutTimer !== null) window.clearTimeout(mutTimer);
+    };
+  }, [
+    drawOverlayCanvas,
+    drawShelfCanvas,
+    ensureAnimating,
+    getGeometry,
+    hasFixedOverlay,
+    hasShelfOverlay,
+    readLedgesAndSyncRestingPieces,
+  ]);
 
   // Global pointer tracking: drag, peel, sway tails, tear-off on 3s shake, click/Esc/release to drop
   useEffect(() => {
     const endDrag = (withBurst: boolean) => {
       if (peelDragRef.current) {
+        const finishedPeel = peelDragRef.current;
         peelDragRef.current = null;
         setDraggingSide(null);
         document.body.style.cursor = '';
+        const tear = finishedPeel.side === 'left' ? leftTearRef.current : rightTearRef.current;
+        const tails = finishedPeel.side === 'left' ? leftTailsRef.current : rightTailsRef.current;
+        const geom = getGeometry();
+        if (
+          geom &&
+          tear.phase === 'peeling' &&
+          tear.gapTopY >= geom.height - 4 &&
+          tails.lower?.detached &&
+          tails.upper &&
+          !tails.upper.detached &&
+          tails.upper.peeledLength < 2
+        ) {
+          // A plain click at the bottom without pulling shouldn't permanently mark the tinsel as torn
+          tear.phase = 'intact';
+          tear.gapTopY = 0;
+          tear.gapBottomY = 0;
+          tear.regrowProgress = 1;
+          tails.upper = null;
+          tails.lower = null;
+          syncOverlayVisibility();
+        }
         persistCurrentState();
+        syncOverlayVisibility();
         ensureAnimating();
       }
       const current = dragRef.current;
@@ -1863,6 +2306,7 @@ export function PortalTinsel() {
           -Math.sign(current.rawDx) * Math.min(180, pullAbs * 2.2)
         );
       }
+      syncOverlayVisibility();
       ensureAnimating();
     };
 
@@ -1876,6 +2320,9 @@ export function PortalTinsel() {
       if (carried || peelDragRef.current || dragRef.current) return;
 
       // Priority 1: pick up already-dropped (resting or falling) tinsel piece to move it around
+      if (loosePiecesRef.current.length > 0) {
+        readLedgesAndSyncRestingPieces();
+      }
       const looseHit = findLoosePieceHit(loosePiecesRef.current, e.clientX, e.clientY);
       if (looseHit) {
         if (e.pointerType === 'mouse') e.preventDefault();
@@ -2132,6 +2579,7 @@ export function PortalTinsel() {
     getGeometry,
     getGluedRanges,
     persistCurrentState,
+    readLedgesAndSyncRestingPieces,
     spawnSparklesAt,
     startPeelDrag,
     syncOverlayVisibility,
@@ -2160,16 +2608,18 @@ export function PortalTinsel() {
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
       }
+      setTinselMotionPoints([]);
     };
   }, [renderFrame]);
 
-  // Re-render overlay right after portal mounts so persisted tails appear immediately on load
-  useEffect(() => {
-    if (hasOverlay) {
-      const geom = getGeometry();
-      if (geom) drawOverlayCanvas(geom);
-    }
-  }, [drawOverlayCanvas, getGeometry, hasOverlay]);
+  // Synchronously paint shelf/fixed overlay canvases right on mount before browser paint (zero 1-frame flicker on surface transition)
+  useLayoutEffect(() => {
+    if (!hasShelfOverlay && !hasFixedOverlay) return;
+    const geom = getGeometry();
+    if (!geom) return;
+    if (hasShelfOverlay) drawShelfCanvas(geom);
+    if (hasFixedOverlay) drawOverlayCanvas(geom);
+  }, [drawOverlayCanvas, drawShelfCanvas, getGeometry, hasFixedOverlay, hasShelfOverlay]);
 
   return (
     <>
@@ -2214,8 +2664,21 @@ export function PortalTinsel() {
           document.body
         )}
 
-      {/* Full-viewport overlay canvas mounted ONLY while any tail is dangling/peeling or any piece is carried/falling/resting */}
-      {hasOverlay &&
+      {/* Document-absolute canvas for shelf-resting pieces & dangling tails: scrolls with DOM in hardware lockstep (zero jitter) */}
+      {hasShelfOverlay &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <canvas
+            ref={shelfCanvasRef}
+            aria-hidden="true"
+            data-testid="portal-tinsel-shelf-canvas"
+            className="pointer-events-none absolute top-0 left-0 z-[25]"
+          />,
+          document.body
+        )}
+
+      {/* Full-viewport overlay canvas mounted ONLY while any piece is carried/falling/floor-resting or sparkling */}
+      {hasFixedOverlay &&
         typeof document !== 'undefined' &&
         createPortal(
           <canvas

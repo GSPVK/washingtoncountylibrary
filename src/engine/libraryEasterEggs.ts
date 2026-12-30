@@ -626,19 +626,19 @@ export function getDeterministicVisitorCounter(
   }
   if (state.ending === 'B') {
     return {
-      display: '00000001',
+      display: '000001',
       anomalyTitle: 'Session counter locked.',
     };
   }
   if (state.ending === 'C') {
     return {
-      display: state.easterEggs?.siteVisitsAfterCs30 > 1 ? '00000216' : '00000003',
+      display: state.easterEggs?.siteVisitsAfterCs30 > 1 ? '000216' : '000003',
       anomalyTitle: 'Archived session checksum echoed.',
     };
   }
   if (state.ending === 'D') {
     return {
-      display: '00000002',
+      display: '000002',
       anomalyTitle: 'Dulles command sequence replayed in local session log.',
     };
   }
@@ -647,12 +647,12 @@ export function getDeterministicVisitorCounter(
     const visits = state.easterEggs?.siteVisitsAfterCs30 ?? 0;
     if (visits >= 2) {
       return {
-        display: '00000216',
+        display: '000216',
         anomalyTitle: 'Clock drift detected in local visit counter (02:16).',
       };
     }
     return {
-      display: '00000001',
+      display: '000001',
       anomalyTitle: 'Visitor counter reset during remote tunnel handshake.',
     };
   }
@@ -758,7 +758,7 @@ export const DEFAULT_GUESTBOOK_ENTRIES: GuestbookEntry[] = [
     date: 'November 9',
     location: 'Pineview',
     message:
-      'The Top 10 Literary Quotes display is a lovely touch, even if the computer stations feel a little slow this month.',
+      'The Top 11 Literary Quotes display is a lovely touch, even if the computer stations feel a little slow this month.',
   },
   {
     id: 'gb-6',

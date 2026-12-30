@@ -31,7 +31,7 @@ import {
 import {
   ALL_ACHIEVEMENTS,
   ENDINGS,
-  getVaultKeepsakeNote,
+  getVaultKeepsakeNoteInfo,
   unlockAchievement,
 } from './engine/story';
 import {
@@ -53,6 +53,7 @@ import {
   isFsocietyHiddenRoute,
 } from './engine/routing';
 import {
+  cancelTerminalInput,
   FEELINGS_INSTALL_OUTPUT,
   NanoLaunchSpec,
   processTerminalInput,
@@ -398,7 +399,22 @@ export default function App() {
       }
     }
     setNotFoundPath(null);
-    setState((prev) => ({ ...prev, route: target }));
+    setState((prev) => {
+      const returningToLibrary = target === 'library' && prev.route !== 'library';
+      const reachedCs30 = hasConnectedToCs30(prev);
+      return {
+        ...prev,
+        route: target,
+        librarySection: target === 'library' ? 'home' : prev.librarySection,
+        easterEggs:
+          returningToLibrary && reachedCs30
+            ? {
+                ...prev.easterEggs,
+                siteVisitsAfterCs30: prev.easterEggs.siteVisitsAfterCs30 + 1,
+              }
+            : prev.easterEggs,
+      };
+    });
   };
 
   useEffect(() => {
@@ -408,16 +424,27 @@ export default function App() {
       const hashSec = detectHashSection();
       setFsocietyHidden(isFsocietyHiddenRoute());
       setNotFoundPath(nf);
-      setState((prev) => ({
-        ...prev,
-        route,
-        librarySection:
-          route === 'library'
-            ? nf
-              ? 'not-found'
-              : hashSec ?? prev.librarySection
-            : prev.librarySection,
-      }));
+      setState((prev) => {
+        const returningToLibrary = route === 'library' && prev.route !== 'library';
+        const reachedCs30 = hasConnectedToCs30(prev);
+        return {
+          ...prev,
+          route,
+          librarySection:
+            route === 'library'
+              ? nf
+                ? 'not-found'
+                : hashSec ?? 'home'
+              : prev.librarySection,
+          easterEggs:
+            returningToLibrary && reachedCs30
+              ? {
+                  ...prev.easterEggs,
+                  siteVisitsAfterCs30: prev.easterEggs.siteVisitsAfterCs30 + 1,
+                }
+              : prev.easterEggs,
+        };
+      });
     };
     window.addEventListener('popstate', handleLocationSync);
     window.addEventListener('hashchange', handleLocationSync);
@@ -460,30 +487,39 @@ export default function App() {
     clearTransitionTimers();
     const msgs = storyData.transitionMessages;
 
-    const appendSysLine = (text: string) => {
-      setState((prev) => ({
-        ...prev,
-        terminalLines: [
-          ...prev.terminalLines,
-          { id: `tr-${Date.now()}-${Math.random()}`, kind: 'system', text },
-        ],
-      }));
+    const applyIfOnCs30 = (
+      lines: string[],
+      phase: 'fading_ui' | 'ecorp_handshake' | 'ecorp_active'
+    ) => {
+      setState((prev) => {
+        if (!prev.consoleOpen || prev.activeServer !== 'BKUW300PS345672') {
+          return prev;
+        }
+        return {
+          ...prev,
+          transitionPhase: phase,
+          terminalLines: [
+            ...prev.terminalLines,
+            ...lines.map((text) => ({
+              id: `tr-${Date.now()}-${Math.random()}`,
+              kind: 'system' as const,
+              text,
+            })),
+          ],
+        };
+      });
     };
 
     const t1 = window.setTimeout(() => {
-      appendSysLine(msgs[0]);
-      setState((prev) => ({ ...prev, transitionPhase: 'fading_ui' }));
+      applyIfOnCs30([msgs[0]], 'fading_ui');
     }, 550);
 
     const t2 = window.setTimeout(() => {
-      appendSysLine(msgs[1]);
-      appendSysLine(msgs[2]);
-      setState((prev) => ({ ...prev, transitionPhase: 'ecorp_handshake' }));
+      applyIfOnCs30([msgs[1], msgs[2]], 'ecorp_handshake');
     }, 1450);
 
     const t3 = window.setTimeout(() => {
-      appendSysLine(msgs[3]);
-      setState((prev) => ({ ...prev, transitionPhase: 'ecorp_active' }));
+      applyIfOnCs30([msgs[3]], 'ecorp_active');
     }, 2400);
 
     transitionTimersRef.current = [t1, t2, t3];
@@ -668,6 +704,30 @@ export default function App() {
     };
   }, []);
 
+  const stopConsoleRuntime = () => {
+    stopRobotTheme();
+    stopSoundpad();
+    clearTransitionTimers();
+    clearPingTimers();
+    clearStreamTimer();
+    clearFeelingsInstallTimers();
+    setFeelingsInstallActive(false);
+    pingRunRef.current = null;
+    streamRunRef.current = null;
+    setActivePing(null);
+    setActiveStream(null);
+    setActiveHtop(false);
+    setActiveMonitor(null);
+    setActiveNano(null);
+    setActiveThought(null);
+  };
+
+  const handleCancelTerminalInput = (currentInput: string) => {
+    const nextState = cancelTerminalInput(stateRef.current, currentInput);
+    stateRef.current = nextState;
+    setState(nextState);
+  };
+
   const handleExecuteTerminalInput = (rawInput: string) => {
     const prev = stateRef.current;
     const result = processTerminalInput(prev, rawInput);
@@ -710,6 +770,7 @@ export default function App() {
       setActiveMonitor(result.openMonitor);
     }
     if (result.closeConsole) {
+      clearTransitionTimers();
       clearPingTimers();
       clearStreamTimer();
       clearFeelingsInstallTimers();
@@ -723,6 +784,9 @@ export default function App() {
       setActiveMonitor(null);
       setActiveNano(null);
       setActiveThought(null);
+    }
+    if (!result.startEcorpTransition && result.nextState.activeServer !== 'BKUW300PS345672') {
+      clearTransitionTimers();
     }
     if (result.playSoundpad) {
       playRandomSoundpad();
@@ -748,6 +812,9 @@ export default function App() {
     }
     stateRef.current = res.nextState;
     setState(res.nextState);
+    if (!prev.ending && res.nextState.ending) {
+      setActiveNano(null);
+    }
     return {
       ok: true as const,
       savedPath: res.savedPath,
@@ -774,6 +841,7 @@ export default function App() {
     setActiveMonitor(null);
     setActiveNano(null);
     setActiveThought(null);
+    setFsocietyHidden(false);
     setNotFoundPath(null);
     const fresh = resetGameState('library');
     setState(fresh);
@@ -856,7 +924,7 @@ export default function App() {
       )}
 
       {/* Gentle winter snowfall + interactive brushable ledge snowdrifts (paused while terminal covers screen) */}
-      <SnowfallOverlay active={snowEnabled && !isEcorpOverlayActive && !state.consoleOpen} />
+      <SnowfallOverlay active={snowEnabled} paused={isEcorpOverlayActive || state.consoleOpen} />
 
       {/* Underlying Library / Admin interface (fades out during E Corp transition) */}
       {!hideBackgroundLibrary && (
@@ -877,22 +945,24 @@ export default function App() {
                 if (librarySection !== 'not-found') {
                   const wasNotFound = Boolean(notFoundPath);
                   setNotFoundPath(null);
-                  if (
-                    typeof window !== 'undefined' &&
-                    (window.location.hash || wasNotFound)
-                  ) {
+                  if (typeof window !== 'undefined') {
                     const base = wasNotFound ? getAppRootPath() : getBasePath();
+                    const sectionHashes: Partial<Record<typeof librarySection, string>> = {
+                      guestbook: '#/guestbook',
+                      'it-dept': '#/it-dept',
+                      quiz: '#/quiz',
+                      quotes: '#/quotes',
+                      catalog: '#/catalog',
+                      news: '#/news',
+                      contact: '#/contact',
+                      'site-map': '#/site-map',
+                    };
+                    const targetHash = sectionHashes[librarySection] ?? '';
                     try {
                       window.history.replaceState(
                         { route: 'library' },
                         '',
-                        librarySection === 'guestbook'
-                          ? `${base}#/guestbook`
-                          : librarySection === 'it-dept'
-                          ? `${base}#/it-dept`
-                          : librarySection === 'quiz'
-                          ? `${base}#/quiz`
-                          : base
+                        targetHash ? `${base}${targetHash}` : base
                       );
                     } catch {
                       // Ignore
@@ -920,18 +990,26 @@ export default function App() {
                   adminUser: username,
                 }))
               }
-              onLogout={() =>
+              onLogout={() => {
+                stopConsoleRuntime();
                 setState((prev) => ({
                   ...prev,
                   adminAuthenticated: false,
                   adminUser: null,
                   consoleOpen: false,
-                }))
-              }
+                }));
+              }}
               onReturnToLibrary={() => navigateTo('library')}
-              onOpenConsole={() =>
-                setState((prev) => markVncConsoleOpened({ ...prev, consoleOpen: true }))
-              }
+              onOpenConsole={() => {
+                const snapshot = stateRef.current;
+                if (
+                  snapshot.activeServer === 'BKUW300PS345672' &&
+                  (!snapshot.ending || snapshot.endingModalDismissed)
+                ) {
+                  startRobotTheme();
+                }
+                setState((prev) => markVncConsoleOpened({ ...prev, consoleOpen: true }));
+              }}
               onToggleBookCheckout={(bookId) =>
                 setState((prev) => {
                   const exists = prev.checkedOutBooks.includes(bookId);
@@ -983,6 +1061,7 @@ export default function App() {
           onExitMonitor={() => setActiveMonitor(null)}
           onRunWatchCommand={handleRunWatchCommand}
           onExecuteInput={handleExecuteTerminalInput}
+          onCancelInput={handleCancelTerminalInput}
           onSaveNano={handleSaveNano}
           onExitNano={() => setActiveNano(null)}
           onCloseThought={() => setActiveThought(null)}
@@ -998,19 +1077,7 @@ export default function App() {
               : null
           }
           onCloseConsole={() => {
-            stopRobotTheme();
-            clearPingTimers();
-            clearStreamTimer();
-            clearFeelingsInstallTimers();
-            setFeelingsInstallActive(false);
-            pingRunRef.current = null;
-            streamRunRef.current = null;
-            setActivePing(null);
-            setActiveStream(null);
-            setActiveHtop(false);
-            setActiveMonitor(null);
-            setActiveNano(null);
-            setActiveThought(null);
+            stopConsoleRuntime();
             setState((prev) => ({ ...prev, consoleOpen: false }));
           }}
           onShowEnding={() =>
@@ -1045,15 +1112,19 @@ export default function App() {
       )}
 
       {/* Ending Modal (real ending or cheat preview) */}
-      {modalEnding && (
+      {modalEnding && (() => {
+        const noteInfo =
+          modalEnding === 'C'
+            ? getVaultKeepsakeNoteInfo(state.filesystems.BKUW300PS345672)
+            : null;
+        return (
         <EndingModal
           ending={modalEnding}
           unlockedAchievements={state.unlockedAchievements}
           bonusUnlocked={state.canonical.bonusUnlocked}
           stealthMonitorSilenced={Boolean(state.canonical.stealthMonitorSilenced)}
-          vaultNote={
-            modalEnding === 'C' ? getVaultKeepsakeNote(state.filesystems.BKUW300PS345672) : null
-          }
+          vaultNote={noteInfo?.note ?? null}
+          vaultNotePath={noteInfo?.path ?? null}
           onContinueExploring={() => {
             if (previewEnding) {
               // Cheat preview: just close the dialog, leave progress/ending untouched.
@@ -1096,7 +1167,8 @@ export default function App() {
           }}
           onResetGame={handleResetGame}
         />
-      )}
+        );
+      })()}
 
       {/* Guru Meditation-style Achievement Notification (real achievement or cheat preview) */}
       <AchievementToast

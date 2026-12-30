@@ -54,6 +54,8 @@ export function parsePingArgs(args: string[]): PingParseResult {
       };
     } else if (!host) {
       host = arg;
+    } else {
+      return { ok: false, error: `ping: unexpected operand '${arg}'` };
     }
   }
 
@@ -110,10 +112,37 @@ export function resolvePingTarget(rawHost: string): PingResolveResult {
       spec: { hostLabel: lower, ip: '104.16.132.229', ttl: 57, minMs: 9.8, maxMs: 15.2 },
     };
   }
-  if (lower === '10.30.14.30' || lower === 'cs30' || lower === 'bkuw300ps345672') {
+  if (
+    lower === '10.30.14.30' ||
+    lower === 'cs30' ||
+    lower === 'cs30.ecorp.internal' ||
+    lower === 'bkuw300ps345672'
+  ) {
     return {
       ok: true,
       spec: { hostLabel: clean, ip: '10.30.14.30', ttl: 63, minMs: 3.8, maxMs: 4.5 },
+    };
+  }
+  if (
+    lower === '10.12.4.18' ||
+    lower === 'lib-web-01' ||
+    lower === 'lib-web-01.wcpl.local'
+  ) {
+    return {
+      ok: true,
+      spec: { hostLabel: clean, ip: '10.12.4.18', ttl: 64, minMs: 0.042, maxMs: 0.089 },
+    };
+  }
+  if (lower === '10.30.0.1' || lower === 'ecorp-gw-wcpl.internal') {
+    return {
+      ok: true,
+      spec: { hostLabel: clean, ip: '10.30.0.1', ttl: 63, minMs: 1.4, maxMs: 2.3 },
+    };
+  }
+  if (lower === '10.30.0.18') {
+    return {
+      ok: true,
+      spec: { hostLabel: clean, ip: '10.30.0.18', ttl: 64, minMs: 0.055, maxMs: 0.112 },
     };
   }
   if (lower.includes('allsafe')) {

@@ -1,5 +1,20 @@
 import { VfsNode } from './types';
 
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+
+export function getUtf8ByteLength(text: string): number {
+  return utf8Encoder.encode(text).length;
+}
+
+export function sliceUtf8Bytes(text: string, count: number, fromEnd = false): string {
+  if (count <= 0) return '';
+  const bytes = utf8Encoder.encode(text);
+  if (count >= bytes.length) return text;
+  const slice = fromEnd ? bytes.slice(-count) : bytes.slice(0, count);
+  return utf8Decoder.decode(slice);
+}
+
 export function cloneVfs(node: VfsNode): VfsNode {
   return JSON.parse(JSON.stringify(node)) as VfsNode;
 }
@@ -124,7 +139,12 @@ export function formatLongEntry(
 ): string {
   const perms = formatPermissions(node);
   const links = node.type === 'dir' ? 2 + Object.keys(node.children ?? {}).length : 1;
-  const rawSize = node.type === 'dir' ? 4096 : (node.content?.length ?? node.size ?? 0);
+  const rawSize =
+    node.type === 'dir'
+      ? 4096
+      : node.content !== undefined
+        ? getUtf8ByteLength(node.content)
+        : (node.size ?? 0);
   const linkStr = String(links).padStart(2, ' ');
   const ownerStr = node.owner.padEnd(13, ' ');
   const groupStr = node.group.padEnd(13, ' ');
@@ -190,8 +210,18 @@ export function listDirectory(
         if (cmp !== 0) return cmp;
       }
       if (options.sortSize) {
-        const sizeA = nodeA.type === 'dir' ? 4096 : (nodeA.content?.length ?? nodeA.size ?? 0);
-        const sizeB = nodeB.type === 'dir' ? 4096 : (nodeB.content?.length ?? nodeB.size ?? 0);
+        const sizeA =
+          nodeA.type === 'dir'
+            ? 4096
+            : nodeA.content !== undefined
+              ? getUtf8ByteLength(nodeA.content)
+              : (nodeA.size ?? 0);
+        const sizeB =
+          nodeB.type === 'dir'
+            ? 4096
+            : nodeB.content !== undefined
+              ? getUtf8ByteLength(nodeB.content)
+              : (nodeB.size ?? 0);
         if (sizeB !== sizeA) return sizeB - sizeA;
       }
       return a.localeCompare(b);
@@ -224,6 +254,14 @@ export function listDirectory(
   return { ok: true, lines: [visibleKeys.join('  ')], entries: visibleKeys };
 }
 
+function globSegmentToRegex(segment: string): RegExp {
+  const escaped = segment
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(`^${escaped}$`);
+}
+
 export function expandGlobPaths(
   root: VfsNode,
   cwd: string,
@@ -234,33 +272,46 @@ export function expandGlobPaths(
 ): string[] {
   if (!rawArg.includes('*') && !rawArg.includes('?')) return [rawArg];
   const abs = normalizePath(cwd, rawArg, homeDir);
-  const { parentPath, name } = splitParentAndName(abs);
-  if (!name.includes('*') && !name.includes('?')) return [rawArg];
+  const segments = abs.split('/').filter(Boolean);
+  if (segments.length === 0) return [rawArg];
 
-  const includeHidden = name.startsWith('.');
-  const listed = listDirectory(
-    root,
-    parentPath,
-    user,
-    { showAll: includeHidden, long: false },
-    canonicalUnlocked
-  );
-  if (!listed.ok || listed.entries.length === 0) return [rawArg];
+  let candidates = ['/'];
+  for (const seg of segments) {
+    const hasGlob = seg.includes('*') || seg.includes('?');
+    const nextCandidates: string[] = [];
+    if (!hasGlob) {
+      for (const base of candidates) {
+        const joined = base === '/' ? `/${seg}` : `${base}/${seg}`;
+        const lookup = getNodeWithTraversal(root, joined, user, canonicalUnlocked);
+        if (lookup.node && !lookup.error) {
+          nextCandidates.push(joined);
+        }
+      }
+    } else {
+      const includeHidden = seg.startsWith('.');
+      const matcher = globSegmentToRegex(seg);
+      for (const base of candidates) {
+        const listed = listDirectory(
+          root,
+          base,
+          user,
+          { showAll: includeHidden, long: false },
+          canonicalUnlocked
+        );
+        if (!listed.ok) continue;
+        for (const entry of listed.entries) {
+          if (!includeHidden && entry.startsWith('.')) continue;
+          if (matcher.test(entry)) {
+            nextCandidates.push(base === '/' ? `/${entry}` : `${base}/${entry}`);
+          }
+        }
+      }
+    }
+    if (nextCandidates.length === 0) return [rawArg];
+    candidates = nextCandidates;
+  }
 
-  const escaped = name
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '.*')
-    .replace(/\?/g, '.');
-  const matcher = new RegExp(`^${escaped}$`);
-  const matches = listed.entries.filter((entry) => {
-    if (!includeHidden && entry.startsWith('.')) return false;
-    return matcher.test(entry);
-  });
-  if (matches.length === 0) return [rawArg];
-
-  return matches.map((entry) =>
-    parentPath === '/' ? `/${entry}` : `${parentPath}/${entry}`
-  );
+  return candidates.length > 0 ? candidates : [rawArg];
 }
 
 export function readFileContent(
@@ -337,7 +388,8 @@ export function chmodNode(
   absPath: string,
   modeSpec: string,
   user: string,
-  canonicalUnlocked = false
+  canonicalUnlocked = false,
+  recursive = false
 ): { ok: true; nextRoot: VfsNode } | { ok: false; error: string } {
   const nextRoot = cloneVfs(root);
   const lookup = getNodeWithTraversal(nextRoot, absPath, user, canonicalUnlocked);
@@ -347,14 +399,29 @@ export function chmodNode(
   if (lookup.error === 'ENOENT' || !lookup.node) {
     return { ok: false, error: `chmod: cannot access '${absPath}': No such file or directory` };
   }
-  if (user !== 'root' && lookup.node.owner !== user) {
-    return { ok: false, error: `chmod: changing permissions of '${absPath}': Operation not permitted` };
-  }
-  const newMode = parseModeChange(lookup.node.mode, modeSpec);
-  if (newMode === null) {
-    return { ok: false, error: `chmod: invalid mode: '${modeSpec}'` };
-  }
-  lookup.node.mode = newMode;
+
+  const applyRecursive = (node: VfsNode, nodePath: string): string | null => {
+    if (user !== 'root' && node.owner !== user) {
+      return `chmod: changing permissions of '${nodePath}': Operation not permitted`;
+    }
+    const newMode = parseModeChange(node.mode, modeSpec);
+    if (newMode === null) {
+      return `chmod: invalid mode: '${modeSpec}'`;
+    }
+    node.mode = newMode;
+    if (recursive && node.type === 'dir' && node.children) {
+      for (const [childName, child] of Object.entries(node.children)) {
+        if (child.hiddenUntilUnlocked && !canonicalUnlocked) continue;
+        const childPath = nodePath === '/' ? `/${childName}` : `${nodePath}/${childName}`;
+        const err = applyRecursive(child, childPath);
+        if (err) return err;
+      }
+    }
+    return null;
+  };
+
+  const err = applyRecursive(lookup.node, absPath);
+  if (err) return { ok: false, error: err };
   return { ok: true, nextRoot };
 }
 
@@ -536,7 +603,7 @@ export function writeFileContent(
       return { ok: false, error: `Error writing ${absPath}: Permission denied` };
     }
     existing.content = content;
-    existing.size = content.length;
+    existing.size = getUtf8ByteLength(content);
     existing.modifiedAt = stamp;
     return { ok: true, nextRoot };
   }
@@ -552,7 +619,7 @@ export function writeFileContent(
     group: user,
     mode: 0o644,
     modifiedAt: stamp,
-    size: content.length,
+    size: getUtf8ByteLength(content),
     content,
   };
   return { ok: true, nextRoot };
@@ -654,7 +721,31 @@ export function copyNode(
     return { ok: false, error: `cp: cannot create '${destPath}': Permission denied` };
   }
 
+  const finalDestPath =
+    targetParentPath === '/' ? `/${targetName}` : `${targetParentPath}/${targetName}`;
+
+  if (srcNode.type === 'dir') {
+    const isSelfOrDescendant =
+      srcPath === '/' ||
+      finalDestPath === srcPath ||
+      finalDestPath.startsWith(`${srcPath}/`) ||
+      targetParentPath === srcPath ||
+      targetParentPath.startsWith(`${srcPath}/`);
+    if (isSelfOrDescendant) {
+      return {
+        ok: false,
+        error: `cp: cannot copy a directory, '${srcPath}', into itself, '${finalDestPath}'`,
+      };
+    }
+  }
+
   const existingTarget = parentLookup.node.children?.[targetName];
+  if (existingTarget && existingTarget.type === 'dir' && srcNode.type !== 'dir') {
+    return {
+      ok: false,
+      error: `cp: cannot overwrite directory '${finalDestPath}' with non-directory`,
+    };
+  }
   if (existingTarget && existingTarget.type === 'file' && !canWrite(existingTarget, user)) {
     return { ok: false, error: `cp: cannot create regular file '${destPath}': Permission denied` };
   }
@@ -684,8 +775,6 @@ export function copyNode(
 
   parentLookup.node.children = parentLookup.node.children ?? {};
   parentLookup.node.children[targetName] = cloned;
-  const finalDestPath =
-    targetParentPath === '/' ? `/${targetName}` : `${targetParentPath}/${targetName}`;
   return { ok: true, nextRoot, finalDestPath };
 }
 

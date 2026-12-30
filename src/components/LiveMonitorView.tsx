@@ -89,8 +89,18 @@ export function LiveMonitorView({
             <div key={i}>{line || '\u00A0'}</div>
           ))}
         </div>
-        <div className="mt-2 border-t border-[#1e293b] pt-1 text-[11px] text-[#64748b]">
-          Press <code className="text-[#e2e8f0]">Ctrl+C</code> or <code className="text-[#e2e8f0]">q</code> to exit watch
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[#1e293b] pt-1.5 text-[11px] text-[#64748b]">
+          <button
+            type="button"
+            data-testid="live-monitor-quit"
+            onClick={onExit}
+            className="cursor-pointer border border-[#334155] bg-[#111827] px-2 py-0.5 font-semibold text-[#e2e8f0] hover:bg-[#1e293b]"
+          >
+            q Quit
+          </button>
+          <span>
+            Press <code className="text-[#e2e8f0]">Ctrl+C</code> or <code className="text-[#e2e8f0]">q</code> to exit watch
+          </span>
         </div>
       </div>
     );
@@ -155,10 +165,31 @@ export function LiveMonitorView({
             </div>
           ))}
         </div>
-        <div className="border-t border-[#1e293b] pt-2 text-[11.5px] space-y-0.5 tabular-nums text-[#cbd5e1]">
+        <div className="border-t border-[#1e293b] pt-2 text-[11.5px] space-y-1 tabular-nums text-[#cbd5e1]">
           <div>TX: cum: {((totalTx * (tick + 1)) / 8).toFixed(1)}KB   rate: <span className="text-[#4ade80]">{totalTx.toFixed(1)}Kb/s</span></div>
           <div>RX: cum: {((totalRx * (tick + 1)) / 8).toFixed(1)}KB   rate: <span className="text-[#93c5fd]">{totalRx.toFixed(1)}Kb/s</span></div>
-          <div className="text-[#64748b] pt-1">Tab: switch iface · q / Ctrl+C: quit</div>
+          <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-[#64748b]">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="live-monitor-quit"
+                onClick={onExit}
+                className="cursor-pointer border border-[#334155] bg-[#111827] px-2 py-0.5 font-semibold text-[#e2e8f0] hover:bg-[#1e293b]"
+              >
+                q Quit
+              </button>
+              {server.interfaces.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setIfaceIdx((i) => (i + 1) % Math.max(1, server.interfaces.length))}
+                  className="cursor-pointer border border-[#334155] bg-[#111827] px-2 py-0.5 font-semibold text-[#e2e8f0] hover:bg-[#1e293b]"
+                >
+                  Tab Next iface
+                </button>
+              )}
+            </div>
+            <span>Tab: switch iface · q / Ctrl+C: quit</span>
+          </div>
         </div>
       </div>
     );
@@ -209,8 +240,29 @@ export function LiveMonitorView({
             </div>
           </div>
         </div>
-        <div className="border-t border-[#1e293b] pt-1 text-[11px] text-[#64748b]">
-          Arrow Left/Right or Tab: switch device · q / Ctrl+C: quit · [{makeBar(Math.min(100, inRate), 10, '=')}]
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#1e293b] pt-1.5 text-[11px] text-[#64748b]">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="live-monitor-quit"
+              onClick={onExit}
+              className="cursor-pointer border border-[#334155] bg-[#111827] px-2 py-0.5 font-semibold text-[#e2e8f0] hover:bg-[#1e293b]"
+            >
+              q Quit
+            </button>
+            {server.interfaces.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setIfaceIdx((i) => (i + 1) % Math.max(1, server.interfaces.length))}
+                className="cursor-pointer border border-[#334155] bg-[#111827] px-2 py-0.5 font-semibold text-[#e2e8f0] hover:bg-[#1e293b]"
+              >
+                Tab Next device
+              </button>
+            )}
+          </div>
+          <span>
+            Arrow Left/Right or Tab: switch device · q / Ctrl+C: quit · [{makeBar(Math.min(100, inRate), 10, '=')}]
+          </span>
         </div>
       </div>
     );
@@ -261,8 +313,51 @@ export function LiveMonitorView({
           </div>
         ))}
       </div>
-      <div className="mt-1 border-t border-[#1e293b] pt-1 text-[11px] text-[#64748b]">
-        Sort: {topSort.toUpperCase()} (P: CPU · M: MEM · T: TIME) · q / Ctrl+C: quit
+      <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-[#1e293b] pt-1.5 text-[11px] text-[#64748b]">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="live-monitor-quit"
+            onClick={onExit}
+            className="cursor-pointer border border-[#334155] bg-[#111827] px-2 py-0.5 font-semibold text-[#e2e8f0] hover:bg-[#1e293b]"
+          >
+            q Quit
+          </button>
+          <button
+            type="button"
+            onClick={() => setTopSort('cpu')}
+            className={`cursor-pointer border px-1.5 py-0.5 font-semibold ${
+              topSort === 'cpu'
+                ? 'border-[#38bdf8] bg-[#0f172a] text-[#38bdf8]'
+                : 'border-[#334155] bg-[#111827] text-[#cbd5e1] hover:bg-[#1e293b]'
+            }`}
+          >
+            P CPU
+          </button>
+          <button
+            type="button"
+            onClick={() => setTopSort('mem')}
+            className={`cursor-pointer border px-1.5 py-0.5 font-semibold ${
+              topSort === 'mem'
+                ? 'border-[#38bdf8] bg-[#0f172a] text-[#38bdf8]'
+                : 'border-[#334155] bg-[#111827] text-[#cbd5e1] hover:bg-[#1e293b]'
+            }`}
+          >
+            M MEM
+          </button>
+          <button
+            type="button"
+            onClick={() => setTopSort('time')}
+            className={`cursor-pointer border px-1.5 py-0.5 font-semibold ${
+              topSort === 'time'
+                ? 'border-[#38bdf8] bg-[#0f172a] text-[#38bdf8]'
+                : 'border-[#334155] bg-[#111827] text-[#cbd5e1] hover:bg-[#1e293b]'
+            }`}
+          >
+            T TIME
+          </button>
+        </div>
+        <span>Sort: {topSort.toUpperCase()} (P: CPU · M: MEM · T: TIME) · q / Ctrl+C: quit</span>
       </div>
     </div>
   );

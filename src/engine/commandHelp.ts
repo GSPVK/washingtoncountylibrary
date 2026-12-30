@@ -31,9 +31,19 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
   },
   clear: {
     synopsis: 'clear',
-    summary: 'Clear the terminal viewport scrollback buffer (shortcut: Ctrl+L).',
+    summary: 'Clear the terminal viewport scrollback buffer (shortcut: Ctrl+L; Ctrl+C cancels input or prompts when no text is selected).',
     options: [],
     examples: ['clear'],
+  },
+  echo: {
+    synopsis: 'echo [-neE] [--help] [string...]',
+    summary: 'Write arguments separated by spaces to terminal output (usable with | pipes).',
+    options: [
+      ['-n', 'Do not emit an empty trailing line'],
+      ['-e', 'Enable interpretation of backslash escapes (\\n, \\t, \\r, \\\\)'],
+      ['-E', 'Disable interpretation of backslash escapes (default)'],
+    ],
+    examples: ['echo hello world', 'echo -e "alpha\\nbeta" | grep -i beta'],
   },
   history: {
     synopsis: 'history',
@@ -67,7 +77,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-1', 'List one file per line'],
       ['-d', 'List directory entries themselves instead of their contents'],
     ],
-    examples: ['ls -la /opt/library', 'ls -lh /var/log/*.log'],
+    examples: ['ls -la /var/log', 'ls -lh /var/log/*.log'],
   },
   cd: {
     synopsis: 'cd [dir]',
@@ -86,7 +96,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-T', 'Display TAB characters as ^I'],
       ['-A', 'Equivalent to -ET'],
     ],
-    examples: ['cat /etc/hosts', 'cat -n /opt/library/backup.conf', 'cat /var/log/*.log'],
+    examples: ['cat /etc/hosts', 'cat -n README.txt', 'cat /var/log/*.log'],
   },
   head: {
     synopsis: 'head [-n N | -N] [-c N] [-q|-v] [--help] <file...>',
@@ -97,7 +107,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-q, --quiet', 'Never print filename headers for multiple files'],
       ['-v, --verbose', 'Always print filename headers'],
     ],
-    examples: ['head -n 20 /var/log/auth.log', 'head -5 /etc/hosts'],
+    examples: ['head -n 20 /var/log/syslog', 'head -5 /etc/hosts'],
   },
   tail: {
     synopsis: 'tail [-n N | -n +N | -N] [-c N] [-f] [-q|-v] [--help] <file...>',
@@ -109,7 +119,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-q, --quiet', 'Never print filename headers for multiple files'],
       ['-v, --verbose', 'Always print filename headers'],
     ],
-    examples: ['tail -n 20 /var/log/auth.log', 'tail -n 40 /var/log/wcpl-sync.log', 'tail -f /var/log/syslog'],
+    examples: ['tail -n 20 /var/log/syslog', 'tail -f /var/log/syslog'],
   },
   less: {
     synopsis: 'less [-N] [+N] [--help] <file...>',
@@ -118,7 +128,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-N', 'Show line numbers'],
       ['+N', 'Start output from line N'],
     ],
-    examples: ['less /var/log/wcpl-sync.log', 'less -N /etc/hosts'],
+    examples: ['less /var/log/syslog', 'less -N /etc/hosts'],
   },
   more: {
     synopsis: 'more [-N] [+N] [--help] <file...>',
@@ -127,7 +137,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-N', 'Show line numbers'],
       ['+N', 'Start output from line N'],
     ],
-    examples: ['sudo more /root/fsociety/readme.txt'],
+    examples: ['more README.txt', 'more /var/log/syslog'],
   },
   wc: {
     synopsis: 'wc [-lwc] [--help] [file...]',
@@ -145,21 +155,21 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     options: [
       ['-p, --parents', 'Make parent directories as needed without error if existing'],
     ],
-    examples: ['mkdir -p ~/vault/backup'],
+    examples: ['mkdir -p ~/projects/backup'],
   },
   touch: {
     synopsis: 'touch [--help] <file...>',
     summary: 'Create empty files or update modification timestamps of existing files.',
     options: [],
-    examples: ['touch ~/vault/note.txt'],
+    examples: ['touch ~/notes.txt'],
   },
   cp: {
     synopsis: 'cp [-r|-R|-a] [--help] <src...> <dst>',
-    summary: 'Copy files or directories (supports globs such as /root/fsociety/*).',
+    summary: 'Copy files or directories (supports globs such as *.txt).',
     options: [
       ['-r, -R, -a', 'Copy directories recursively'],
     ],
-    examples: ['sudo cp /root/fsociety/* /home/e_maint/vault/', 'sudo cp -r /root/fsociety /home/e_maint/vault/'],
+    examples: ['cp notes.txt notes.bak', 'cp -r ~/projects ~/backup/'],
   },
   rm: {
     synopsis: 'rm [-r|-R|-f] [--help] <path...>',
@@ -168,7 +178,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-r, -R', 'Remove directories and their contents recursively'],
       ['-f', 'Ignore nonexistent files without error'],
     ],
-    examples: ['sudo rm -rf /root/fsociety'],
+    examples: ['rm -rf ./build', 'rm notes.txt'],
   },
   chmod: {
     synopsis: 'chmod <mode> <path...>',
@@ -176,7 +186,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     options: [
       ['<mode>', 'Octal (000..777) or symbolic ([ugoa][+-=][rwx]) permission spec'],
     ],
-    examples: ['chmod 600 /opt/library/ecorp_relay.cred', 'chmod u+rw,go-rw notes.txt'],
+    examples: ['chmod 600 notes.txt', 'chmod +x script.sh'],
   },
   find: {
     synopsis: 'find [path...] [-name pat] [-iname pat] [-type f|d] [-maxdepth N] [-mindepth N] [-perm mode] [-user name] [-empty]',
@@ -189,29 +199,30 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-user <name>', 'Match owner username'],
       ['-empty', 'Match empty files or empty directories'],
     ],
-    examples: ['find / -name "*.cred" 2>/dev/null', 'find /var/log -maxdepth 2 -type f'],
+    examples: ['find . -name "*.txt" 2>/dev/null', 'find /var/log -maxdepth 2 -type f'],
   },
   grep: {
     synopsis: 'grep [-inrcvwElHoq] [-E|-F] [-e pat] [-m N] [-A|-B|-C N] [--help] <pattern> [file...]',
     summary: 'Search files (or piped input) for lines matching a pattern.',
     options: [
-      ['-i', 'Ignore case distinctions'],
-      ['-n', 'Prefix each matching line with its 1-based line number'],
-      ['-r, -R', 'Search directories recursively'],
-      ['-c', 'Print only a count of matching lines per file'],
-      ['-v', 'Invert match (select non-matching lines)'],
-      ['-E', 'Interpret pattern as an extended regular expression'],
-      ['-F', 'Interpret pattern as fixed literal text'],
-      ['-w', 'Match only whole words'],
-      ['-l', 'Print only names of files with matches'],
-      ['-h / -H', 'Suppress / force filename prefix'],
-      ['-o', 'Print only the matched text portion'],
-      ['-q', 'Quiet mode (suppress output)'],
-      ['-e <pat>', 'Specify pattern explicitly (repeatable)'],
-      ['-m <N>', 'Stop after N matching lines per file'],
+      ['-i, --ignore-case', 'Ignore case distinctions'],
+      ['-n, --line-number', 'Prefix each matching line with its 1-based line number'],
+      ['-r, -R, --recursive', 'Search directories recursively'],
+      ['-c, --count', 'Print only a count of matching lines per file'],
+      ['-v, --invert-match', 'Invert match (select non-matching lines)'],
+      ['-E, --extended-regexp', 'Interpret pattern as an extended regular expression'],
+      ['-F, --fixed-strings', 'Interpret pattern as fixed literal text'],
+      ['-w, --word-regexp', 'Match only whole words'],
+      ['-l, --files-with-matches', 'Print only names of files with matches'],
+      ['-h / -H', 'Suppress / force filename prefix (--no-filename / --with-filename)'],
+      ['-o, --only-matching', 'Print only the matched text portion'],
+      ['-q, --quiet, --silent', 'Quiet mode (suppress output)'],
+      ['-e, --regexp=<pat>', 'Specify pattern explicitly (repeatable)'],
+      ['-m, --max-count=<N>', 'Stop after N matching lines per file'],
       ['-A/-B/-C <N>', 'Print N lines of trailing/leading/surrounding context'],
+      ['--', 'Stop parsing flags (remaining arguments are pattern/files)'],
     ],
-    examples: ['grep -in CS30 /opt/library/backup.conf', 'grep -E "user=|password=" /var/log/wcpl-sync.log', 'ps aux | grep -i monitor'],
+    examples: ['grep -in "error" /var/log/syslog', 'grep --ignore-case --line-number "pattern" file.txt', 'ps aux | grep -i process'],
   },
   stat: {
     synopsis: 'stat [-c FORMAT | --format=FORMAT] [-f] [--help] <path...>',
@@ -220,7 +231,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-c, --format=<fmt>', 'Use custom format (%a octal, %A perms, %n name, %s size, %U owner, %G group, %u uid, %F type)'],
       ['-f', 'Display filesystem status instead of file status'],
     ],
-    examples: ['stat /etc/hosts', 'stat -c "%a %U %n" /opt/library/ecorp_relay.cred'],
+    examples: ['stat /etc/hosts', 'stat -c "%a %U %n" notes.txt'],
   },
   file: {
     synopsis: 'file [-b] [-i] [--help] <path...>',
@@ -229,7 +240,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-b, --brief', 'Do not prepend filenames to output lines'],
       ['-i, --mime', 'Output MIME type strings'],
     ],
-    examples: ['file /opt/library/backup.conf', 'file -bi /etc/hosts'],
+    examples: ['file README.txt', 'file -bi /etc/hosts'],
   },
   du: {
     synopsis: 'du [-hsac] [-d N | --max-depth=N] [--help] [path...]',
@@ -241,13 +252,13 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-c, --total', 'Produce a grand total'],
       ['-d, --max-depth=<N>', 'Print directory totals at most N levels deep'],
     ],
-    examples: ['du -sh /opt/library', 'du -hd 1 /var'],
+    examples: ['du -sh ~', 'du -hd 1 /var'],
   },
   nano: {
     synopsis: 'nano [file]',
     summary: 'Open the interactive terminal text editor (Ctrl+O Save, Ctrl+X Exit).',
     options: [],
-    examples: ['nano ~/vault/note.txt', 'sudo nano /root/fsociety/readme.txt'],
+    examples: ['nano notes.txt', 'nano ~/notes.txt'],
   },
   neofetch: {
     synopsis: 'neofetch',
@@ -282,7 +293,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     synopsis: 'dmesg',
     summary: 'Print kernel boot and hardware ring buffer messages.',
     options: [],
-    examples: ['dmesg', 'dmesg | grep fsociety'],
+    examples: ['dmesg', 'dmesg | grep -i error'],
   },
   df: {
     synopsis: 'df [-h] [--help]',
@@ -329,7 +340,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     synopsis: 'which <command...>',
     summary: 'Locate executable command paths in PATH.',
     options: [],
-    examples: ['which systemctl iptables astsu'],
+    examples: ['which systemctl iptables', 'which ls cat'],
   },
   ps: {
     synopsis: 'ps [aux | -ef | -e | -a | -u user | -p pid]',
@@ -339,7 +350,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-u <user>', 'Filter processes by effective username'],
       ['-p <pid>', 'Filter processes by exact PID'],
     ],
-    examples: ['ps aux', 'ps aux | grep root', 'ps -u root'],
+    examples: ['ps aux', 'ps aux | grep sshd', 'ps -u root'],
   },
   pstree: {
     synopsis: 'pstree [-p]',
@@ -355,7 +366,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     options: [
       ['[filter]', 'Filter rows by process name, user, or path/port'],
     ],
-    examples: ['lsof', 'lsof fsociety'],
+    examples: ['lsof', 'lsof sshd'],
   },
   top: {
     synopsis: 'top [-b] [-n 1]',
@@ -377,7 +388,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     options: [
       ['-n <sec>', 'Specify update interval in seconds (1..60, default 2)'],
     ],
-    examples: ['watch -n 1 date', 'watch -n 2 "systemctl is-active fsociety-monitor"'],
+    examples: ['watch -n 1 date', 'watch -n 2 "systemctl is-active nginx"'],
   },
   systemctl: {
     synopsis: 'systemctl [OPTIONS] <SUBCOMMAND> [UNIT...]',
@@ -399,10 +410,11 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['--state=<state>, --type=<type>, --failed', 'Filter units in list-units'],
     ],
     examples: [
-      'systemctl status fsociety-monitor.service -n 10',
-      'systemctl cat fsociety-monitor',
-      'systemctl show fsociety-monitor -p ActiveState,MainPID,ExecStart',
-      'sudo systemctl stop fsociety-monitor.service',
+      'systemctl list-units',
+      'systemctl status nginx.service -n 10',
+      'systemctl cat nginx.service',
+      'systemctl show nginx -p ActiveState,MainPID,ExecStart',
+      'sudo systemctl restart nginx.service',
     ],
   },
   service: {
@@ -425,7 +437,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-k, --dmesg', 'Include kernel ring buffer messages'],
       ['-p <err|warning|info>', 'Filter entries by severity level'],
     ],
-    examples: ['journalctl -u fsociety-monitor.service -n 20', 'journalctl -r -n 10'],
+    examples: ['journalctl -u nginx.service -n 20', 'journalctl -r -n 10'],
   },
   ip: {
     synopsis: 'ip [addr|route]',
@@ -482,13 +494,13 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     options: [
       ['-c <count>', 'Stop after sending count packets (default: continuous until Ctrl+C)'],
     ],
-    examples: ['ping -c 4 10.30.14.30', 'ping allsafe.com'],
+    examples: ['ping -c 4 example.com', 'ping -c 4 localhost'],
   },
   whois: {
     synopsis: 'whois <domain>',
     summary: 'Query domain registration records.',
     options: [],
-    examples: ['whois allsafe.com', 'whois e-corp.com'],
+    examples: ['whois example.com', 'whois example.org'],
   },
   crontab: {
     synopsis: 'crontab [-l]',
@@ -502,13 +514,13 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     synopsis: 'traceroute <host>',
     summary: 'Print the network route packets take to a host.',
     options: [],
-    examples: ['traceroute 10.30.14.30'],
+    examples: ['traceroute example.com'],
   },
   ssh: {
     synopsis: 'ssh [user@]<host>',
     summary: 'Connect to a remote host over OpenSSH.',
     options: [],
-    examples: ['ssh e_maint@10.30.14.30', 'ssh e_maint@cs30'],
+    examples: ['ssh user@example.com', 'ssh admin@192.0.2.10'],
   },
   whoami: {
     synopsis: 'whoami',
@@ -544,7 +556,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
       ['-v', 'Validate/extend cached sudo credentials'],
       ['-k', 'Invalidate cached sudo credentials'],
     ],
-    examples: ['sudo -l', 'sudo cat /root/fsociety/readme.txt', 'sudo -s'],
+    examples: ['sudo -l', 'sudo systemctl restart nginx.service', 'sudo -s'],
   },
   su: {
     synopsis: 'su [-] [user]',
@@ -552,7 +564,7 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
     options: [
       ['-', 'Reset to target user environment and home directory'],
     ],
-    examples: ['su', 'su gspvk', 'su - root'],
+    examples: ['su', 'su -', 'su - root'],
   },
   exit: {
     synopsis: 'exit | logout | leave',
@@ -574,27 +586,27 @@ const COMMAND_DOCS: Record<string, CommandDoc> = {
   },
   '/dir': {
     synopsis: '/dir',
-    summary: 'Inspect non-standard CS30 root directive on E-CORP host BKUW300PS345672.',
+    summary: 'Evaluate a host-specific root directive.',
     options: [],
     examples: ['/dir'],
   },
   astsu: {
-    synopsis: 'astsu -info [-backup -short] | astsu -ls ./root/fsociety/ [-a]',
-    summary: 'E-CORP CS30 cluster backup & archive inspection utility (alias: astu).',
+    synopsis: 'astsu -info [-backup -short] | astsu -ls <path> [-a]',
+    summary: 'Backup and archive inspection utility (alias: astu).',
     options: [
-      ['-info, -backup, -short', 'Inspect CS30 node status, routing, DNS, and backup target'],
-      ['-ls [path] [-a]', 'Inspect archived root directory listing'],
+      ['-info, -backup, -short', 'Inspect backup node status, routing, DNS, and backup target'],
+      ['-ls <path> [-a]', 'Inspect archived directory listing'],
     ],
-    examples: ['astsu -info -backup -short', 'astu -ls ./root/fsociety/ -a'],
+    examples: ['astsu -info -backup -short', 'astsu -ls ./example/ -a'],
   },
   astu: {
-    synopsis: 'astu -info [-backup -short] | astu -ls ./root/fsociety/ [-a]',
-    summary: 'Alias for astsu — E-CORP CS30 backup & archive inspection utility.',
+    synopsis: 'astu -info [-backup -short] | astu -ls <path> [-a]',
+    summary: 'Alias for astsu - backup and archive inspection utility.',
     options: [
-      ['-info, -backup, -short', 'Inspect CS30 node status, routing, DNS, and backup target'],
-      ['-ls [path] [-a]', 'Inspect archived root directory listing'],
+      ['-info, -backup, -short', 'Inspect backup node status, routing, DNS, and backup target'],
+      ['-ls <path> [-a]', 'Inspect archived directory listing'],
     ],
-    examples: ['astu -info', 'astu -ls ./root/fsociety/ -a'],
+    examples: ['astu -info', 'astu -ls ./example/ -a'],
   },
 };
 
@@ -652,6 +664,7 @@ export function buildStructuredHelpLines(serverId?: ServerId): HelpLine[] {
     c('clear', 'Clear the terminal viewport (Ctrl+L)'),
     c('history', 'Display command history for this session'),
     c('pwd', 'Print current working directory'),
+    c('echo [-neE] [text...]', 'Print text to output (works in | pipes)'),
     c('date', 'Display current system date and time'),
     { kind: 'output', text: '' },
 
@@ -664,6 +677,7 @@ export function buildStructuredHelpLines(serverId?: ServerId): HelpLine[] {
     c('less <file> [-N]', 'View file contents with header/EOF markers'),
     c('more <file>', 'Display file contents (classic pager; supports [-N])'),
     c('wc [-lwc] [file...]', 'Count lines, words, and bytes (also in | pipes)'),
+    c('sort / uniq [flags]', 'Pipe filters (| sort -rnuf, | uniq -icdu)'),
     c('mkdir [-p] <dir>', 'Create directory (with parents using -p)'),
     c('touch <file>', 'Create empty file or update timestamp'),
     c('cp [-r] <src> <dst>', 'Copy files or directories'),
@@ -730,11 +744,11 @@ export function buildStructuredHelpLines(serverId?: ServerId): HelpLine[] {
     { kind: 'output', text: '' },
 
     h('SPECIAL COMMANDS'),
-    c('/dir', 'Inspect non-standard CS30 root directive (CS30 node)'),
+    c('/dir', 'Evaluate a host-specific root directive'),
   ];
 
   if (serverId === 'BKUW300PS345672') {
-    lines.push(c('astsu / astu [-info|-ls]', 'Inspect CS30 backup metadata and archived listing'));
+    lines.push(c('astsu / astu [-info|-ls]', 'Inspect backup metadata and archived listing'));
   }
 
   return lines;

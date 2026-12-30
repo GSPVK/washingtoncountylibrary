@@ -7,6 +7,7 @@ import {
   expandGlobPaths,
   formatPermissions,
   getNodeWithTraversal,
+  getUtf8ByteLength,
   normalizePath,
   readFileContent,
 } from './vfs';
@@ -26,6 +27,7 @@ export const PUBLIC_COMMANDS_BIN_MAP: Record<string, string> = {
   clear: '/usr/bin/clear',
   history: 'history is a shell builtin',
   pwd: '/bin/pwd',
+  echo: '/bin/echo',
   date: '/bin/date',
   whoami: '/usr/bin/whoami',
   id: '/usr/bin/id',
@@ -274,7 +276,18 @@ export function runPsCommand(
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === 'aux' || arg === '-aux' || arg === '-ef' || arg === '-e' || arg === '-A' || arg === '-a') {
+    if (
+      arg === 'aux' ||
+      arg === '-aux' ||
+      arg === 'ax' ||
+      arg === '-ax' ||
+      arg === 'axu' ||
+      arg === '-axu' ||
+      arg === '-ef' ||
+      arg === '-e' ||
+      arg === '-A' ||
+      arg === '-a'
+    ) {
       showAll = true;
     } else if (arg === '-u' || arg === '-U' || arg === '--user') {
       const val = args[i + 1];
@@ -603,7 +616,10 @@ export function runDuCommand(
     displayTarget: string
   ): number => {
     if (node.type === 'file') {
-      const fileSize = Math.max(1, node.content?.length ?? node.size ?? 0);
+      const fileSize = Math.max(
+        1,
+        node.content !== undefined ? getUtf8ByteLength(node.content) : (node.size ?? 0)
+      );
       if (depth === 0 || (includeAllFiles && !summarize && (maxDepth === null || depth <= maxDepth))) {
         lines.push({ kind: 'output', text: `${formatSize(fileSize).padEnd(8)}${displayTarget}` });
       }
@@ -624,7 +640,8 @@ export function runDuCommand(
       if (child.type === 'dir') {
         total += computeSize(child, childAbs, depth + 1, childDisplay);
       } else {
-        const fSize = child.content?.length ?? child.size ?? 0;
+        const fSize =
+          child.content !== undefined ? getUtf8ByteLength(child.content) : (child.size ?? 0);
         total += fSize;
         if (includeAllFiles && !summarize && (maxDepth === null || depth + 1 <= maxDepth)) {
           lines.push({ kind: 'output', text: `${formatSize(fSize).padEnd(8)}${childDisplay}` });
@@ -967,7 +984,12 @@ export function runStatCommand(
       continue;
     }
     const node = lookup.node;
-    const size = node.type === 'dir' ? 4096 : (node.content?.length ?? node.size ?? 0);
+    const size =
+      node.type === 'dir'
+        ? 4096
+        : node.content !== undefined
+          ? getUtf8ByteLength(node.content)
+          : (node.size ?? 0);
     const blocks = Math.max(8, Math.ceil(size / 512));
     const kindLabel = node.type === 'dir' ? 'directory' : node.content === '' ? 'regular empty file' : 'regular file';
     const octalMode = node.mode.toString(8).padStart(4, '0');
@@ -1021,6 +1043,7 @@ export function runWcCommand(
   let showLines = false;
   let showWords = false;
   let showBytes = false;
+  let showChars = false;
   let endOfFlags = false;
   const targets: string[] = [];
 
@@ -1040,8 +1063,12 @@ export function runWcCommand(
       showWords = true;
       continue;
     }
-    if (!endOfFlags && (arg === '--bytes' || arg === '--chars')) {
+    if (!endOfFlags && arg === '--bytes') {
       showBytes = true;
+      continue;
+    }
+    if (!endOfFlags && arg === '--chars') {
+      showChars = true;
       continue;
     }
     if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
@@ -1051,7 +1078,8 @@ export function runWcCommand(
       for (const ch of arg.slice(1)) {
         if (ch === 'l') showLines = true;
         else if (ch === 'w') showWords = true;
-        else if (ch === 'c' || ch === 'm') showBytes = true;
+        else if (ch === 'c') showBytes = true;
+        else if (ch === 'm') showChars = true;
         else {
           return { lines: [{ kind: 'error', text: `wc: invalid option -- '${ch}'` }] };
         }
@@ -1061,14 +1089,14 @@ export function runWcCommand(
     targets.push(arg);
   }
 
-  if (!showLines && !showWords && !showBytes) {
+  if (!showLines && !showWords && !showBytes && !showChars) {
     showLines = true;
     showWords = true;
     showBytes = true;
   }
 
   if (targets.length === 0) {
-    return { lines: [{ kind: 'error', text: 'Usage: wc [-lwc] <file...> (or pipe via | wc -l)' }] };
+    return { lines: [{ kind: 'error', text: 'Usage: wc [-lwcm] <file...> (or pipe via | wc -l)' }] };
   }
 
   const root = state.filesystems[state.activeServer];
@@ -1080,13 +1108,15 @@ export function runWcCommand(
   const lines: SimpleCommandOutput['lines'] = [];
   let totalLines = 0;
   let totalWords = 0;
+  let totalChars = 0;
   let totalBytes = 0;
   let fileCount = 0;
 
-  const formatRow = (l: number, w: number, c: number, label: string) => {
+  const formatRow = (l: number, w: number, m: number, c: number, label: string) => {
     const parts: string[] = [];
     if (showLines) parts.push(String(l).padStart(6));
     if (showWords) parts.push(String(w).padStart(6));
+    if (showChars) parts.push(String(m).padStart(6));
     if (showBytes) parts.push(String(c).padStart(6));
     return `${parts.join(' ')} ${label}`.trimStart();
   };
@@ -1101,16 +1131,24 @@ export function runWcCommand(
     const content = res.content;
     const lineCount = content === '' ? 0 : content.replace(/\n$/, '').split('\n').length;
     const wordCount = content.trim() === '' ? 0 : content.trim().split(/\s+/).length;
-    const byteCount = content.length;
+    const charCount = Array.from(content).length;
+    const byteCount = getUtf8ByteLength(content);
     totalLines += lineCount;
     totalWords += wordCount;
+    totalChars += charCount;
     totalBytes += byteCount;
     fileCount += 1;
-    lines.push({ kind: 'output', text: formatRow(lineCount, wordCount, byteCount, target) });
+    lines.push({
+      kind: 'output',
+      text: formatRow(lineCount, wordCount, charCount, byteCount, target),
+    });
   }
 
   if (fileCount > 1) {
-    lines.push({ kind: 'output', text: formatRow(totalLines, totalWords, totalBytes, 'total') });
+    lines.push({
+      kind: 'output',
+      text: formatRow(totalLines, totalWords, totalChars, totalBytes, 'total'),
+    });
   }
 
   return { lines };
@@ -1297,21 +1335,40 @@ function trackFileInspectionClues(
   }
 }
 
+function brePatternToJsRegex(rawPat: string): string {
+  let out = '';
+  for (let i = 0; i < rawPat.length; i += 1) {
+    const ch = rawPat[i];
+    if (ch === '\\' && i + 1 < rawPat.length) {
+      const next = rawPat[i + 1];
+      if (next === '+' || next === '?' || next === '(' || next === ')' || next === '{' || next === '}' || next === '|') {
+        out += next;
+      } else {
+        out += `\\${next}`;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '+' || ch === '?' || ch === '(' || ch === ')' || ch === '{' || ch === '}' || ch === '|') {
+      out += `\\${ch}`;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 export function compileGrepRegex(
   patterns: string[],
   options: { ignoreCase: boolean; extendedRegex: boolean; fixedStrings: boolean; wordMatch: boolean }
 ): { ok: true; regex: RegExp } | { ok: false; error: string } {
   try {
     const parts = patterns.map((rawPat) => {
-      let source = options.fixedStrings || !options.extendedRegex
+      let source = options.fixedStrings
         ? rawPat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        : rawPat;
-      if (!options.fixedStrings && !options.extendedRegex) {
-        // Basic grep still recognizes unescaped . * ^ $ when user deliberately passes regex anchors;
-        // Wait: preserve literal behavior unless -E or anchors? Actually standard simple pattern escaping
-        // broke simple strings if not careful; keep literal for default unless -E, except if user passed -E!
-        source = rawPat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      }
+        : options.extendedRegex
+          ? rawPat
+          : brePatternToJsRegex(rawPat);
       if (options.wordMatch) {
         source = `\\b(?:${source})\\b`;
       }
@@ -1328,16 +1385,29 @@ export function compileGrepRegex(
   }
 }
 
-export function runGrepCommand(
-  state: GameState,
-  args: string[],
-  effectiveUser: string,
-  effectiveHome: string
-): SimpleCommandOutput {
-  if (args.includes('--help')) {
-    return helpOutputFor('grep');
-  }
+export interface ParsedGrepOptions {
+  ignoreCase: boolean;
+  lineNumbers: boolean;
+  recursive: boolean;
+  countOnly: boolean;
+  invert: boolean;
+  extendedRegex: boolean;
+  fixedStrings: boolean;
+  wordMatch: boolean;
+  filesWithMatches: boolean;
+  forceFilename: boolean | null;
+  onlyMatching: boolean;
+  quiet: boolean;
+  maxCount: number | null;
+  beforeContext: number;
+  afterContext: number;
+  explicitPatterns: string[];
+  positional: string[];
+}
 
+export function parseGrepArgs(
+  args: string[]
+): { ok: true; options: ParsedGrepOptions } | { ok: false; error: string } {
   let ignoreCase = false;
   let lineNumbers = false;
   let recursive = false;
@@ -1357,7 +1427,7 @@ export function runGrepCommand(
   const positional: string[] = [];
   let endOfFlags = false;
 
-  const parseIntArg = (flag: string, raw: string | undefined): number | null => {
+  const parseIntArg = (raw: string | undefined): number | null => {
     const n = Number(raw);
     if (raw === undefined || !Number.isInteger(n) || n < 0) return null;
     return n;
@@ -1429,16 +1499,17 @@ export function runGrepCommand(
       continue;
     }
     if (!endOfFlags && arg.startsWith('--max-count=')) {
-      const n = parseIntArg(arg, arg.slice('--max-count='.length));
+      const rawVal = arg.slice('--max-count='.length);
+      const n = parseIntArg(rawVal);
       if (n === null) {
-        return { lines: [{ kind: 'error', text: `grep: invalid max count '${arg.slice('--max-count='.length)}'` }] };
+        return { ok: false, error: `grep: invalid max count '${rawVal}'` };
       }
       maxCount = n;
       continue;
     }
     if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
       if (arg.startsWith('--')) {
-        return { lines: [{ kind: 'error', text: `grep: unrecognized option '${arg}'` }] };
+        return { ok: false, error: `grep: unrecognized option '${arg}'` };
       }
       const chars = arg.slice(1);
       for (let c = 0; c < chars.length; c += 1) {
@@ -1460,7 +1531,7 @@ export function runGrepCommand(
           const rest = chars.slice(c + 1);
           const pat = rest || args[i + 1];
           if (pat === undefined) {
-            return { lines: [{ kind: 'error', text: "grep: option requires an argument -- 'e'" }] };
+            return { ok: false, error: "grep: option requires an argument -- 'e'" };
           }
           if (!rest) i += 1;
           explicitPatterns.push(pat);
@@ -1468,9 +1539,9 @@ export function runGrepCommand(
         } else if (ch === 'm' || ch === 'A' || ch === 'B' || ch === 'C') {
           const rest = chars.slice(c + 1);
           const rawVal = rest || args[i + 1];
-          const n = parseIntArg(`-${ch}`, rawVal);
+          const n = parseIntArg(rawVal);
           if (n === null) {
-            return { lines: [{ kind: 'error', text: `grep: invalid numeric argument '${rawVal ?? ''}' for '-${ch}'` }] };
+            return { ok: false, error: `grep: invalid numeric argument '${rawVal ?? ''}' for '-${ch}'` };
           }
           if (!rest) i += 1;
           if (ch === 'm') maxCount = n;
@@ -1482,13 +1553,71 @@ export function runGrepCommand(
           }
           break;
         } else {
-          return { lines: [{ kind: 'error', text: `grep: invalid option -- '${ch}'` }] };
+          return { ok: false, error: `grep: invalid option -- '${ch}'` };
         }
       }
       continue;
     }
     positional.push(arg);
   }
+
+  return {
+    ok: true,
+    options: {
+      ignoreCase,
+      lineNumbers,
+      recursive,
+      countOnly,
+      invert,
+      extendedRegex,
+      fixedStrings,
+      wordMatch,
+      filesWithMatches,
+      forceFilename,
+      onlyMatching,
+      quiet,
+      maxCount,
+      beforeContext,
+      afterContext,
+      explicitPatterns,
+      positional,
+    },
+  };
+}
+
+export function runGrepCommand(
+  state: GameState,
+  args: string[],
+  effectiveUser: string,
+  effectiveHome: string
+): SimpleCommandOutput {
+  if (args.includes('--help')) {
+    return helpOutputFor('grep');
+  }
+
+  const parsedArgs = parseGrepArgs(args);
+  if (!parsedArgs.ok) {
+    return { lines: [{ kind: 'error', text: parsedArgs.error }] };
+  }
+  const {
+    ignoreCase,
+    lineNumbers,
+    recursive,
+    countOnly,
+    invert,
+    extendedRegex,
+    fixedStrings,
+    wordMatch,
+    filesWithMatches,
+    forceFilename,
+    onlyMatching,
+    quiet,
+    maxCount,
+    beforeContext,
+    afterContext,
+    explicitPatterns,
+    positional,
+  } = parsedArgs.options;
 
   let patterns: string[] = [...explicitPatterns];
   let targets: string[] = [...positional];

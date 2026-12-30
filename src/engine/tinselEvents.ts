@@ -15,6 +15,7 @@ export interface TinselDroppedDetail {
   y: number; // viewport Y where the dropped piece landed
   kind?: TinselDropKind;
   handedOffFrom?: TinselSide;
+  surface?: 'floor' | 'ledge';
 }
 
 export interface TinselPickedUpDetail {
@@ -51,6 +52,24 @@ export function emitTinselCleaned(detail: TinselCleanedDetail): void {
 export function emitTinselRestore(): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(TINSEL_RESTORE_EVENT));
+}
+
+export interface TinselMotionPoint {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  duster?: boolean;
+}
+
+let activeTinselMotionPoints: TinselMotionPoint[] = [];
+
+export function setTinselMotionPoints(points: TinselMotionPoint[]): void {
+  activeTinselMotionPoints = points;
+}
+
+export function getTinselMotionPoints(): readonly TinselMotionPoint[] {
+  return activeTinselMotionPoints;
 }
 
 export function emitTinselState(detail: TinselStateDetail): void {

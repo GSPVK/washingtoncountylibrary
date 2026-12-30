@@ -20,7 +20,7 @@ export function runDmesgCommand(state: GameState): string[] {
       '[    2.310551] ixgbe 0000:01:00.0 eth0: NIC Link is Up 10 Gbps, Flow Control: RX/TX',
       '[    2.310902] eth0: IPv4 assigned 10.30.14.30/24 (vlan: CS30-BACKUP)',
       '[    3.112004] audit: initializing netlink socket (enabled)',
-      '[    3.112881] audit(1447726566.102:2): watchdog-helper attached to /root/fsociety [mode=quiet]',
+      '[    3.112881] audit(1447744566.102:2): watchdog-helper attached to /root/fsociety [mode=quiet]',
       '[   41.908112] EXT4-fs warning (dm-0): mounting unchecked fs area /root/fsociety flagged read-only audit',
     ];
   }
@@ -37,7 +37,7 @@ export function runDmesgCommand(state: GameState): string[] {
     '[    2.104810] eth0: IPv4 assigned 10.12.4.18/24 (WCPL Main Branch)',
     '[    2.948220] tun: Universal TUN/TAP device driver, 1.6',
     '[    2.950112] tun0: peer endpoint configured -> 10.30.0.1 (ecorp-gw-wcpl.internal)',
-    '[   18.402190] cron[1901]: scheduled /usr/local/bin/wcpl-sync (02:16 UTC)',
+    '[   18.402190] cron[1901]: scheduled /usr/local/bin/wcpl-sync (02:16 EST)',
     '[   22.109440] sshd[1804]: listening on 0.0.0.0:22',
   ];
 }
@@ -201,7 +201,9 @@ export function runLsofCommand(
       });
     }
     rows.push({ cmd: 'cron', pid: 1901, user: 'root', fd: '4r', type: 'REG', name: '/opt/library/backup.conf' });
-    rows.push({ cmd: 'sshd', pid: 1804, user: 'root', fd: '3u', type: 'IPv4', name: 'TCP *:22 (LISTEN)' });
+    if (services['ssh.service']?.activeState === 'active') {
+      rows.push({ cmd: 'sshd', pid: services['ssh.service'].pid ?? 1804, user: 'root', fd: '3u', type: 'IPv4', name: 'TCP *:22 (LISTEN)' });
+    }
   } else {
     const cs30Root = state.filesystems.BKUW300PS345672;
     const datExists = Boolean(getNodeDirect(cs30Root, '/root/fsociety/fsociety00.dat'));
@@ -216,7 +218,9 @@ export function runLsofCommand(
         rows.push({ cmd: 'watchdog-', pid: wp, user: 'root', fd: '8r', type: 'REG', name: '/root/fsociety/readme.txt' });
       }
     }
-    rows.push({ cmd: 'sshd', pid: services['sshd.service']?.pid ?? 3890, user: 'root', fd: '3u', type: 'IPv4', name: 'TCP *:22 (LISTEN)' });
+    if (services['sshd.service']?.activeState === 'active') {
+      rows.push({ cmd: 'sshd', pid: services['sshd.service'].pid ?? 3890, user: 'root', fd: '3u', type: 'IPv4', name: 'TCP *:22 (LISTEN)' });
+    }
     if (services['nginx.service']?.activeState === 'active') {
       rows.push({ cmd: 'nginx', pid: services['nginx.service'].pid ?? 2104, user: 'root', fd: '6u', type: 'IPv4', name: 'TCP *:443 (LISTEN)' });
     }
@@ -228,7 +232,7 @@ export function runLsofCommand(
     }
     if (services['postgresql.service']?.activeState === 'active') {
       rows.push({ cmd: 'postgres', pid: services['postgresql.service'].pid ?? 3012, user: 'postgres', fd: '5u', type: 'IPv4', name: 'TCP 127.0.0.1:5432 (LISTEN)' });
-      rows.push({ cmd: 'postgres', pid: services['postgresql.service'].pid ?? 3012, user: 'postgres', fd: '9w', type: 'REG', name: '/var/lib/postgresql/9.4/main/pg_wal/0000000100000000000000A3' });
+      rows.push({ cmd: 'postgres', pid: services['postgresql.service'].pid ?? 3012, user: 'postgres', fd: '9w', type: 'REG', name: '/var/lib/postgresql/9.4/main/pg_xlog/0000000100000000000000A3' });
     }
     if (services['redis-server.service']?.activeState === 'active') {
       rows.push({ cmd: 'redis-ser', pid: services['redis-server.service'].pid ?? 3120, user: 'redis', fd: '6u', type: 'IPv4', name: 'TCP 127.0.0.1:6379 (LISTEN)' });
@@ -278,7 +282,11 @@ export function runPstreeCommand(
   children.forEach((p) => {
     lines.push(`|-${label(shortName(p.command), p.pid)}`);
   });
-  lines.push(`\`-${label('sshd', 3911)}---${label('bash', 4812)}---${label('pstree', 4951)}`);
+  const services = state.services[state.activeServer] ?? {};
+  const isCs30 = state.activeServer === 'BKUW300PS345672';
+  const sshdPid =
+    services['sshd.service']?.pid ?? services['ssh.service']?.pid ?? (isCs30 ? 3890 : 1804);
+  lines.push(`\`-${label('sshd', sshdPid)}---${label('bash', 4812)}---${label('pstree', 4951)}`);
   return lines;
 }
 
@@ -347,17 +355,20 @@ export function sampleTailFollowLine(state: GameState, absPath: string, tick: nu
   const day = 'Nov 17';
 
   if (absPath.endsWith('syslog')) {
-    const monitorActive =
-      state.services[state.activeServer]?.['fsociety-monitor.service']?.activeState === 'active';
+    const services = state.services[state.activeServer] ?? {};
+    const monitorUnit = services['fsociety-monitor.service'];
+    const monitorActive = monitorUnit?.activeState === 'active';
+    const monitorPid = monitorUnit?.pid ?? 4025;
+    const ecorpAgentPid = services['ecorp-monitor.service']?.pid ?? 3914;
     const pool =
       state.activeServer === 'BKUW300PS345672'
         ? [
             ...(monitorActive
               ? [
-                  `${day} ${ts} ${srv.hostname} watchdog-helper[4025]: heartbeat ok — /root/fsociety intact (flag: DORMANT_PHASE_01)`,
+                  `${day} ${ts} ${srv.hostname} watchdog-helper[${monitorPid}]: heartbeat ok — /root/fsociety intact (flag: DORMANT_PHASE_01)`,
                 ]
               : []),
-            `${day} ${ts} ${srv.hostname} ecorp-agent[2104]: audit sync skipped (maintenance session open)`,
+            `${day} ${ts} ${srv.hostname} ecorp-agent[${ecorpAgentPid}]: audit sync skipped (maintenance session open)`,
             `${day} ${ts} ${srv.hostname} kernel: [ 6128${tick}.11] eth0: rx keepalive 10.30.0.18`,
           ]
         : [
@@ -369,18 +380,24 @@ export function sampleTailFollowLine(state: GameState, absPath: string, tick: nu
   }
 
   if (absPath.endsWith('auth.log')) {
+    const services = state.services[state.activeServer] ?? {};
+    const isCs30 = state.activeServer === 'BKUW300PS345672';
+    const sshdPid =
+      services['sshd.service']?.pid ?? services['ssh.service']?.pid ?? (isCs30 ? 3890 : 1804);
     const pool = [
-      `${day} ${ts} ${srv.hostname} sshd[3911]: pam_unix(sshd:session): active tty=pts/0 user=${state.activeUser}`,
+      `${day} ${ts} ${srv.hostname} sshd[${sshdPid}]: pam_unix(sshd:session): active tty=pts/0 user=${state.activeUser}`,
       `${day} ${ts} ${srv.hostname} cron[1901]: pam_unix(cron:session): check deferred (interactive audit)`,
     ];
     return pool[tick % pool.length];
   }
 
   if (absPath.includes('postgresql')) {
+    const standbyTarget =
+      state.activeServer === 'BKUW300PS345672' ? '10.30.14.31:5432' : '10.30.14.30:5432';
     const pool = [
-      `2009-11-17 ${ts} UTC LOG:  checkpoint starting: time`,
-      `2009-11-17 ${ts} UTC NOTICE:  standby replication retry to 10.30.14.30:5432 deferred`,
-      `2009-11-17 ${ts} UTC LOG:  checkpoint complete: wrote 3 buffers (0.1%); write=0.412 s`,
+      `2015-11-17 ${ts} EST LOG:  checkpoint starting: time`,
+      `2015-11-17 ${ts} EST NOTICE:  standby replication retry to ${standbyTarget} deferred`,
+      `2015-11-17 ${ts} EST LOG:  checkpoint complete: wrote 3 buffers (0.1%); write=0.412 s`,
     ];
     return pool[tick % pool.length];
   }

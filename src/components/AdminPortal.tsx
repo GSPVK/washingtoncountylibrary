@@ -75,6 +75,10 @@ export function AdminPortal({
   const [announcementDraft, setAnnouncementDraft] = useState(state.branchAnnouncement);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  React.useEffect(() => {
+    setAnnouncementDraft(state.branchAnnouncement);
+  }, [state.branchAnnouncement]);
+
   const archiveEntries = ALL_ACHIEVEMENTS.map((achievement) => ({
     endingKey: achievement.endingId ?? null,
     achievement,
@@ -557,7 +561,9 @@ export function AdminPortal({
                     </div>
                     <div className="grid grid-cols-3 p-2.5">
                       <dt className="font-bold">Last Maintenance</dt>
-                      <dd className="col-span-2 font-terminal">Nov 17 (G. Moss, E-CORP — Overdue)</dd>
+                      <dd className="col-span-2 font-terminal">
+                        2009-11-17 base image / 2015-11-17 handoff (G. Moss, E-CORP — Overdue)
+                      </dd>
                     </div>
                   </dl>
                 </section>
@@ -569,11 +575,20 @@ export function AdminPortal({
                     Remote Maintenance
                   </h2>
                   <div className="border border-[#8da1ba] bg-[#f4f7fb] p-4 space-y-3">
-                    <p className="leading-relaxed text-[#2d3b4e]">
-                      Launch the virtual out-of-band console for{' '}
-                      <strong className="font-terminal">LIB-WEB-01</strong> to inspect system logs,
-                      network interfaces, and local backup configuration files.
-                    </p>
+                    {state.activeServer === 'BKUW300PS345672' ? (
+                      <p className="leading-relaxed text-[#2d3b4e]">
+                        Resume the active remote session on{' '}
+                        <strong className="font-terminal">CS30 (BKUW300PS345672)</strong> to
+                        continue inspecting files or disconnect back to{' '}
+                        <strong className="font-terminal">LIB-WEB-01</strong>.
+                      </p>
+                    ) : (
+                      <p className="leading-relaxed text-[#2d3b4e]">
+                        Launch the virtual out-of-band console for{' '}
+                        <strong className="font-terminal">LIB-WEB-01</strong> to inspect system logs,
+                        network interfaces, and local backup configuration files.
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-3">
                       <button
                         type="button"
@@ -581,7 +596,9 @@ export function AdminPortal({
                         className="wcpl-button-primary inline-flex items-center gap-2 px-4 py-2 text-xs font-bold cursor-pointer"
                       >
                         <Monitor className="h-4 w-4" aria-hidden="true" />
-                        Open VNC Console — LIB-WEB-01
+                        {state.activeServer === 'BKUW300PS345672'
+                          ? 'Resume Console — CS30 (BKUW300PS345672)'
+                          : 'Open VNC Console — LIB-WEB-01'}
                       </button>
                     </div>
                   </div>

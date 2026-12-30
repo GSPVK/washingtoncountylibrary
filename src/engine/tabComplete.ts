@@ -9,6 +9,7 @@ const BASE_KNOWN_COMMANDS = [
   'id',
   'hostname',
   'pwd',
+  'echo',
   'date',
   'uname',
   'uptime',
@@ -43,6 +44,8 @@ const BASE_KNOWN_COMMANDS = [
   'less',
   'more',
   'wc',
+  'sort',
+  'uniq',
   'find',
   'grep',
   'stat',
@@ -195,8 +198,37 @@ function replaceActiveToken(
   return `${segment.slice(0, cutIdx)}${replacement}`;
 }
 
+function findLastUnquotedPipe(input: string): number {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  let lastPipe = -1;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '|') {
+      lastPipe = i;
+    }
+  }
+  return lastPipe;
+}
+
 export function resolveTabCompletion(state: GameState, inputVal: string): string | null {
-  const pipeIdx = inputVal.lastIndexOf('|');
+  const pipeIdx = findLastUnquotedPipe(inputVal);
   const prefixBeforePipe = pipeIdx >= 0 ? inputVal.slice(0, pipeIdx + 1) : '';
   const segment = pipeIdx >= 0 ? inputVal.slice(pipeIdx + 1) : inputVal;
 
@@ -219,6 +251,7 @@ export function resolveTabCompletion(state: GameState, inputVal: string): string
   let effectiveUser = state.activeUser;
   let cmdParts = parts;
   let inSudoHeader = false;
+  let completingSudoUser = false;
   if (parts[0] === 'sudo') {
     effectiveUser = 'root';
     let idx = 1;
@@ -228,6 +261,11 @@ export function resolveTabCompletion(state: GameState, inputVal: string): string
         break;
       }
       if (tok === '-u' || tok === '--user') {
+        const hasCompletedUserArg = endsWithSpace ? idx + 1 < parts.length : idx + 1 < parts.length - 1;
+        if (!hasCompletedUserArg) {
+          completingSudoUser = true;
+          break;
+        }
         idx += 2;
         continue;
       }
@@ -236,6 +274,12 @@ export function resolveTabCompletion(state: GameState, inputVal: string): string
         continue;
       }
       break;
+    }
+    if (completingSudoUser) {
+      const serverUsers = Object.keys(getServerConfig(state.activeServer).users);
+      const completed = completeFromCandidates(serverUsers, currentToken, true);
+      if (!completed) return null;
+      return `${prefixBeforePipe}${replaceActiveToken(segment, parts, endsWithSpace, completed)}`;
     }
     const isStillOnCmd =
       (endsWithSpace && idx >= parts.length) ||
@@ -318,6 +362,71 @@ export function resolveTabCompletion(state: GameState, inputVal: string): string
       const completed = completeFromCandidates(unitNames, subPrefix, true);
       if (!completed) return null;
       return `${prefixBeforePipe}${replaceActiveToken(segment, parts, endsWithSpace, `--unit=${completed}`)}`;
+    }
+  }
+
+  // `tinsel` / `мишура` completes preset colors and toggles
+  if ((cmd === 'tinsel' || cmd === 'мишура') && !currentToken.startsWith('-')) {
+    if (argsBeforeCurrent.length === 0) {
+      const tinselCandidates = [
+        'main',
+        'current',
+        'other',
+        'red',
+        'green',
+        'blue',
+        'cyan',
+        'purple',
+        'silver',
+        'gold',
+        'on',
+        'off',
+      ];
+      const completed = completeFromCandidates(tinselCandidates, currentToken, true);
+      if (!completed) return null;
+      return `${prefixBeforePipe}${replaceActiveToken(segment, parts, endsWithSpace, completed)}`;
+    }
+  }
+
+  // `su` completes server usernames
+  if (cmd === 'su' && !currentToken.startsWith('-')) {
+    const nonFlagArgs = argsBeforeCurrent.filter((a) => !a.startsWith('-'));
+    if (nonFlagArgs.length === 0) {
+      const serverUsers = Object.keys(getServerConfig(state.activeServer).users);
+      const completed = completeFromCandidates(serverUsers, currentToken, true);
+      if (!completed) return null;
+      return `${prefixBeforePipe}${replaceActiveToken(segment, parts, endsWithSpace, completed)}`;
+    }
+  }
+
+  // `ssh` completes known CS30 host targets (preserving optional user@ prefix)
+  if (cmd === 'ssh' && !currentToken.startsWith('-')) {
+    const sshValuedFlags = new Set(['-p', '-i', '-o', '-l', '-J', '-c', '-b', '-F']);
+    let expectingFlagVal = false;
+    let hasHostArg = false;
+    for (const arg of argsBeforeCurrent) {
+      if (expectingFlagVal) {
+        expectingFlagVal = false;
+        continue;
+      }
+      if (sshValuedFlags.has(arg)) {
+        expectingFlagVal = true;
+        continue;
+      }
+      if (arg.startsWith('-')) continue;
+      hasHostArg = true;
+    }
+    if (!hasHostArg && !expectingFlagVal) {
+      const atIdx = currentToken.indexOf('@');
+      const userPrefix = atIdx >= 0 ? currentToken.slice(0, atIdx + 1) : '';
+      const hostPrefix = atIdx >= 0 ? currentToken.slice(atIdx + 1) : currentToken;
+      const hostCandidates =
+        state.activeServer === 'LIB-WEB-01'
+          ? ['10.30.14.30', 'cs30', 'cs30.ecorp.internal', 'BKUW300PS345672']
+          : ['10.30.14.30', 'localhost', '127.0.0.1'];
+      const completed = completeFromCandidates(hostCandidates, hostPrefix, true);
+      if (!completed) return null;
+      return `${prefixBeforePipe}${replaceActiveToken(segment, parts, endsWithSpace, `${userPrefix}${completed}`)}`;
     }
   }
 

@@ -27,10 +27,12 @@ import {
   stepTinselChain,
   stepTinselWear,
   TINSEL_MAX_PULL_PX,
+  TINSEL_PEEL_MAX_SPEED_PX_PER_SEC,
   TINSEL_PLUCK_MAX_IMPULSE,
   TINSEL_STRETCH_TEAR_MIN_PX,
   TINSEL_TEAR_HOLD_SECONDS,
   TINSEL_TEAR_PIECE_HEIGHT_PX,
+  type TinselLedge,
 } from './tinselPhysics';
 import {
   clampTinselTargetX,
@@ -563,3 +565,151 @@ test('recordTinselToss triggers rage-quit on 10th toss within 60s and expires ol
     true
   );
 });
+
+test('loose piece lands flat on a DOM shelf ledge instead of falling through to the floor', () => {
+  const shelf: TinselLedge = { id: 'hero-banner', left: 300, right: 900, top: 280 };
+  const piece = createLoosePiece('shelf-flat', 'left', 600, 100, false, 148, 10, 0);
+  piece.phase = 'falling';
+
+  let landed = false;
+  for (let i = 0; i < 240; i++) {
+    if (stepLoosePiece(piece, 0.02, 600, 100, 1280, 800, [shelf])) {
+      landed = true;
+      break;
+    }
+  }
+  assert.equal(landed, true);
+  assert.equal(piece.phase, 'resting');
+  assert.equal(piece.restingSurface, 'ledge');
+  assert.equal(piece.restingLedgeId, 'hero-banner');
+  assert.ok(Math.abs(piece.landedY - shelf.top) <= 1);
+  assert.ok(piece.nodes.every((nd) => nd.y <= shelf.top + 4));
+});
+
+test('loose piece drapes stably over a shelf edge when balanced, but slips off when unbalanced', () => {
+  const shelf: TinselLedge = { id: 'search-well', left: 260, right: 600, top: 240 };
+
+  // Balanced: 7 nodes resting across the shelf right edge, 3 nodes hanging off into empty air
+  const balanced = createLoosePiece('drape-balanced', 'right', 600, 240, false, 144, 10, 0);
+  balanced.phase = 'falling';
+  const seg = balanced.segmentLen;
+  for (let i = 0; i < balanced.nodes.length; i++) {
+    const x = 600 - 6 * seg + i * seg;
+    const y = 236;
+    balanced.nodes[i].x = x;
+    balanced.nodes[i].px = x;
+    balanced.nodes[i].y = y;
+    balanced.nodes[i].py = y;
+  }
+
+  let balancedLanded = false;
+  for (let i = 0; i < 260; i++) {
+    if (stepLoosePiece(balanced, 0.02, 600, 236, 1280, 800, [shelf])) {
+      balancedLanded = true;
+      break;
+    }
+  }
+  assert.equal(balancedLanded, true);
+  assert.equal(balanced.restingSurface, 'ledge');
+  assert.equal(balanced.restingLedgeId, 'search-well');
+  const hangingNodes = balanced.nodes.filter((nd) => nd.y > shelf.top + 8);
+  assert.ok(hangingNodes.length >= 2, `Expected hanging overhang off edge, got ${hangingNodes.length}`);
+
+  // Unbalanced: only 1 node barely touching shelf edge, 9 nodes hanging over the void -> slips off to floor
+  const unbalanced = createLoosePiece('drape-slip', 'right', 600, 240, false, 144, 10, 0);
+  unbalanced.phase = 'falling';
+  for (let i = 0; i < unbalanced.nodes.length; i++) {
+    const x = 594 + i * seg * 0.4;
+    const y = i === 0 ? 238 : 238 + i * seg * 0.9;
+    unbalanced.nodes[i].x = x;
+    unbalanced.nodes[i].px = x;
+    unbalanced.nodes[i].y = y;
+    unbalanced.nodes[i].py = y;
+  }
+
+  let slipLanded = false;
+  for (let i = 0; i < 360; i++) {
+    if (stepLoosePiece(unbalanced, 0.02, 600, 238, 1280, 800, [shelf])) {
+      slipLanded = true;
+      break;
+    }
+  }
+  assert.equal(slipLanded, true);
+  assert.equal(unbalanced.restingSurface, 'floor');
+  assert.equal(unbalanced.restingLedgeId, null);
+  assert.ok(unbalanced.landedY >= 780);
+});
+
+test('carried piece pulled downward below a shelf passes cleanly without getting snagged', () => {
+  const shelf: TinselLedge = { id: 'portal-top', left: 200, right: 1000, top: 200 };
+  const piece = createLoosePiece('carry-pass', 'left', 500, 180, false, 148, 10, 0);
+  assert.equal(piece.phase, 'carried');
+
+  // Pull cursor rapidly down below shelf.top + 26
+  for (let i = 0; i < 40; i++) {
+    const cursorY = 180 + i * 6;
+    stepLoosePiece(piece, 0.02, 500, cursorY, 1280, 800, [shelf]);
+  }
+  assert.ok(piece.nodes[0].y > 380);
+  assert.ok(
+    piece.nodes.every((nd) => nd.y > shelf.top + 20),
+    'Expected entire dragged ribbon to pass cleanly below the shelf'
+  );
+});
+
+test('stepPeeledTail obeys smooth dt-scaled maximum peeling speed', () => {
+  const tail = createPeeledTail('upper', 400);
+  const dt = 0.016;
+  const res = stepPeeledTail(tail, 900, dt, { x: -250, y: 800 });
+  assert.equal(res.peeledMore, true);
+  assert.ok(
+    tail.peeledLength <= TINSEL_PEEL_MAX_SPEED_PX_PER_SEC * dt + 0.05,
+    `Expected gradual peel <= ${TINSEL_PEEL_MAX_SPEED_PX_PER_SEC * dt}, got ${tail.peeledLength}`
+  );
+});
+
+test('shelf-resting piece stays pinned to its ledge when scrolled above top or below floorY', () => {
+  const shelf: TinselLedge = { id: 'hero-banner', left: 300, right: 900, top: 280 };
+  const piece = createLoosePiece('shelf-scroll', 'left', 600, 140, false, 148, 10, 0);
+  piece.phase = 'falling';
+
+  for (let i = 0; i < 240; i++) {
+    if (stepLoosePiece(piece, 0.02, 600, 140, 1280, 800, [shelf])) break;
+  }
+  assert.equal(piece.phase, 'resting');
+  assert.equal(piece.restingSurface, 'ledge');
+  assert.equal(piece.restingLedgeId, 'hero-banner');
+
+  // Reset restAgeSeconds < 0.75 to exercise the active settling branch while scrolling offscreen
+  piece.restAgeSeconds = 0.1;
+
+  // Scroll shelf above the top of viewport (top = -120)
+  const dyUp = -120 - shelf.top;
+  shelf.top = -120;
+  for (const nd of piece.nodes) {
+    nd.y += dyUp;
+    nd.py += dyUp;
+  }
+  stepLoosePiece(piece, 0.016, 600, 140, 1280, 800, [shelf]);
+  assert.ok(
+    piece.nodes.filter((nd) => Math.abs(nd.y - -120) <= 1).length >= 5 &&
+      piece.nodes.every((nd) => nd.y <= -120 + 30 && nd.y >= -155),
+    `Expected shelf piece scrolled above top to stay on top=-120, got ${piece.nodes.map((n) => n.y.toFixed(1)).join(',')}`
+  );
+
+  // Scroll shelf below viewport floor (top = 920 > floorY=789)
+  const dyDown = 920 - shelf.top;
+  shelf.top = 920;
+  for (const nd of piece.nodes) {
+    nd.y += dyDown;
+    nd.py += dyDown;
+  }
+  stepLoosePiece(piece, 0.016, 600, 140, 1280, 800, [shelf]);
+  assert.ok(
+    piece.nodes.filter((nd) => Math.abs(nd.y - 920) <= 1).length >= 5 &&
+      piece.nodes.every((nd) => nd.y <= 920 + 30 && nd.y >= 885),
+    `Expected shelf piece scrolled below floorY to stay on top=920, got ${piece.nodes.map((n) => n.y.toFixed(1)).join(',')}`
+  );
+});
+
+

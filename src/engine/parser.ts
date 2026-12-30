@@ -7,23 +7,40 @@ export interface ParsedCommand {
   isSudo: boolean;
   sudoMode?: SudoMode;
   sudoAsUser?: string;
+  suppressStdout?: boolean;
+  suppressStderr?: boolean;
+  mergeStderrToStdout?: boolean;
 }
 
-export function tokenizeCommandLine(input: string): string[] {
-  const tokens: string[] = [];
+interface TokenWithMeta {
+  value: string;
+  quoted: boolean;
+}
+
+function tokenizeWithMeta(input: string): TokenWithMeta[] {
+  const tokens: TokenWithMeta[] = [];
   let current = '';
+  let currentQuoted = false;
+  let hasToken = false;
   let quote: '"' | "'" | null = null;
   let escaped = false;
 
   for (let i = 0; i < input.length; i++) {
     const ch = input[i];
     if (escaped) {
-      current += ch;
+      if (quote === '"' && ch !== '"' && ch !== '\\' && ch !== '$' && ch !== '`') {
+        current += `\\${ch}`;
+      } else {
+        current += ch;
+      }
+      currentQuoted = true;
+      hasToken = true;
       escaped = false;
       continue;
     }
     if (ch === '\\' && quote !== "'") {
       escaped = true;
+      hasToken = true;
       continue;
     }
     if (quote) {
@@ -36,52 +53,131 @@ export function tokenizeCommandLine(input: string): string[] {
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
+      currentQuoted = true;
+      hasToken = true;
       continue;
     }
     if (/\s/.test(ch)) {
-      if (current.length > 0) {
-        tokens.push(current);
+      if (hasToken) {
+        tokens.push({ value: current, quoted: currentQuoted });
         current = '';
+        currentQuoted = false;
+        hasToken = false;
       }
       continue;
     }
     current += ch;
+    hasToken = true;
   }
 
-  if (current.length > 0) {
-    tokens.push(current);
+  if (hasToken) {
+    tokens.push({ value: current, quoted: currentQuoted });
   }
   return tokens;
 }
 
-/** Strips unquoted stderr redirections like `2>/dev/null` or `2>&1` from tokenized args. */
-function stripStderrRedirects(raw: string, tokens: string[]): string[] {
-  if (!raw.includes('2>')) return tokens;
-  const cleaned: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (tok === '2>/dev/null' || tok === '2>&1') {
-      continue;
-    }
-    if (tok === '2>' && tokens[i + 1] === '/dev/null') {
-      i += 1;
-      continue;
-    }
-    cleaned.push(tok);
+export function tokenizeCommandLine(input: string): string[] {
+  return tokenizeWithMeta(input).map((t) => t.value);
+}
+
+interface ExtractedRedirects {
+  tokens: string[];
+  suppressStdout: boolean;
+  suppressStderr: boolean;
+  mergeStderrToStdout: boolean;
+}
+
+/** Strips unquoted `/dev/null` or `2>&1` redirections and records stream flags. */
+function extractNullRedirects(raw: string, rawTokens: TokenWithMeta[]): ExtractedRedirects {
+  if (!raw.includes('>')) {
+    return {
+      tokens: rawTokens.map((t) => t.value),
+      suppressStdout: false,
+      suppressStderr: false,
+      mergeStderrToStdout: false,
+    };
   }
-  return cleaned;
+
+  let suppressStdout = false;
+  let suppressStderr = false;
+  let mergeStderrToStdout = false;
+  const cleaned: string[] = [];
+
+  for (let i = 0; i < rawTokens.length; i++) {
+    const tok = rawTokens[i];
+    if (!tok.quoted) {
+      if (tok.value === '2>/dev/null') {
+        suppressStderr = true;
+        mergeStderrToStdout = false;
+        continue;
+      }
+      if (tok.value === '>/dev/null' || tok.value === '1>/dev/null') {
+        suppressStdout = true;
+        continue;
+      }
+      if (tok.value === '&>/dev/null') {
+        suppressStdout = true;
+        suppressStderr = true;
+        mergeStderrToStdout = false;
+        continue;
+      }
+      if (tok.value === '2>&1') {
+        if (suppressStdout) {
+          suppressStderr = true;
+          mergeStderrToStdout = false;
+        } else {
+          suppressStderr = false;
+          mergeStderrToStdout = true;
+        }
+        continue;
+      }
+      const next = rawTokens[i + 1];
+      if (next && !next.quoted && next.value === '/dev/null') {
+        if (tok.value === '2>') {
+          suppressStderr = true;
+          mergeStderrToStdout = false;
+          i += 1;
+          continue;
+        }
+        if (tok.value === '>' || tok.value === '1>') {
+          suppressStdout = true;
+          i += 1;
+          continue;
+        }
+        if (tok.value === '&>') {
+          suppressStdout = true;
+          suppressStderr = true;
+          mergeStderrToStdout = false;
+          i += 1;
+          continue;
+        }
+      }
+    }
+    cleaned.push(tok.value);
+  }
+
+  return { tokens: cleaned, suppressStdout, suppressStderr, mergeStderrToStdout };
 }
 
 export function parseCommand(input: string): ParsedCommand | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
-  const rawTokens = tokenizeCommandLine(trimmed);
-  const tokens = stripStderrRedirects(trimmed, rawTokens);
+  const rawTokens = tokenizeWithMeta(trimmed);
+  const { tokens, suppressStdout, suppressStderr, mergeStderrToStdout } = extractNullRedirects(
+    trimmed,
+    rawTokens
+  );
   if (tokens.length === 0) return null;
+
+  const redirectFlags = {
+    ...(suppressStdout ? { suppressStdout: true } : {}),
+    ...(suppressStderr ? { suppressStderr: true } : {}),
+    ...(mergeStderrToStdout ? { mergeStderrToStdout: true } : {}),
+  };
 
   if (tokens[0] === 'sudo') {
     if (tokens.length === 1) {
-      return { raw: trimmed, command: 'sudo', args: [], isSudo: false };
+      return { raw: trimmed, command: 'sudo', args: [], isSudo: false, ...redirectFlags };
     }
 
     let idx = 1;
@@ -101,6 +197,7 @@ export function parseCommand(input: string): ParsedCommand | null {
           args: ['--help'],
           isSudo: false,
           sudoMode: 'help',
+          ...redirectFlags,
         };
       }
       if (tok === '-l' || tok === '--list') {
@@ -120,6 +217,7 @@ export function parseCommand(input: string): ParsedCommand | null {
           args: [tok],
           isSudo: false,
           sudoMode: 'invalidate',
+          ...redirectFlags,
         };
       }
       if (tok === '-v' || tok === '--validate') {
@@ -128,7 +226,7 @@ export function parseCommand(input: string): ParsedCommand | null {
         continue;
       }
       if (tok === '-u' || tok === '--user') {
-        sudoAsUser = tokens[idx + 1] ?? 'root';
+        sudoAsUser = tokens[idx + 1] ?? '';
         idx += 2;
         continue;
       }
@@ -138,7 +236,7 @@ export function parseCommand(input: string): ParsedCommand | null {
         continue;
       }
       if (tok.startsWith('--user=')) {
-        sudoAsUser = tok.slice('--user='.length) || 'root';
+        sudoAsUser = tok.slice('--user='.length);
         idx += 1;
         continue;
       }
@@ -147,6 +245,18 @@ export function parseCommand(input: string): ParsedCommand | null {
         continue;
       }
       break;
+    }
+
+    if (sudoAsUser === '') {
+      return {
+        raw: trimmed,
+        command: 'sudo',
+        args: [],
+        isSudo: true,
+        sudoMode: 'exec',
+        sudoAsUser: '',
+        ...redirectFlags,
+      };
     }
 
     if (sudoMode === 'list' || sudoMode === 'shell' || sudoMode === 'validate') {
@@ -158,12 +268,13 @@ export function parseCommand(input: string): ParsedCommand | null {
           isSudo: true,
           sudoMode,
           sudoAsUser,
+          ...redirectFlags,
         };
       }
     }
 
     if (idx >= tokens.length) {
-      return { raw: trimmed, command: 'sudo', args: [], isSudo: false };
+      return { raw: trimmed, command: 'sudo', args: [], isSudo: false, ...redirectFlags };
     }
 
     return {
@@ -173,6 +284,7 @@ export function parseCommand(input: string): ParsedCommand | null {
       isSudo: true,
       sudoMode: 'exec',
       sudoAsUser,
+      ...redirectFlags,
     };
   }
 
@@ -181,5 +293,6 @@ export function parseCommand(input: string): ParsedCommand | null {
     command: tokens[0],
     args: tokens.slice(1),
     isSudo: false,
+    ...redirectFlags,
   };
 }

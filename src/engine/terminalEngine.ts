@@ -21,6 +21,7 @@ import {
   formatIpAddr,
   formatIpRoute,
   getServerConfig,
+  resolveServerTarget,
   simulateTraceroute,
   verifySshCredentials,
 } from './network';
@@ -40,6 +41,7 @@ import {
 import {
   buildStructuredHelpLines,
   compileGrepRegex,
+  parseGrepArgs,
   runDfCommand,
   runDuCommand,
   runEnvCommand,
@@ -83,6 +85,7 @@ import {
   openFileForEditor,
   readFileContent,
   removeNode,
+  sliceUtf8Bytes,
   touchFile,
   writeFileContent,
 } from './vfs';
@@ -342,6 +345,18 @@ function executeParsedCommand(
 
   const outputLines: TerminalLine[] = [];
   const pushOut = (text: string, kind: TerminalLine['kind'] = 'output') => {
+    if (kind === 'error') {
+      if (parsed.suppressStderr) return;
+      if (parsed.mergeStderrToStdout) {
+        if (!parsed.suppressStdout) {
+          outputLines.push(mkLine('output', text));
+        }
+        return;
+      }
+      outputLines.push(mkLine('error', text));
+      return;
+    }
+    if (parsed.suppressStdout) return;
     outputLines.push(mkLine(kind, text));
   };
 
@@ -441,15 +456,26 @@ function executeParsedCommand(
       };
     }
 
-    const targetSudoUser = parsed.sudoAsUser ?? 'root';
-    if (parsed.sudoAsUser && !server.users[targetSudoUser]) {
-      pushOut(`sudo: unknown user: ${parsed.sudoAsUser}`, 'error');
-      return {
-        nextState: {
-          ...nextState,
-          terminalLines: [...nextState.terminalLines, ...outputLines],
-        },
-      };
+    const targetSudoUser = parsed.sudoAsUser !== undefined ? parsed.sudoAsUser : 'root';
+    if (parsed.sudoAsUser !== undefined) {
+      if (!parsed.sudoAsUser) {
+        pushOut("sudo: option requires an argument -- 'u'", 'error');
+        return {
+          nextState: {
+            ...nextState,
+            terminalLines: [...nextState.terminalLines, ...outputLines],
+          },
+        };
+      }
+      if (!server.users[targetSudoUser]) {
+        pushOut(`sudo: unknown user: ${parsed.sudoAsUser}`, 'error');
+        return {
+          nextState: {
+            ...nextState,
+            terminalLines: [...nextState.terminalLines, ...outputLines],
+          },
+        };
+      }
     }
 
     const alreadyAuthed =
@@ -494,14 +520,22 @@ function executeParsedCommand(
     if (parsed.sudoMode === 'shell') {
       const targetHome = server.users[targetSudoUser]?.homeDir ?? cwd;
       const isLoginShell = /\s(-i|--login)(\s|$)/.test(parsed.raw);
+      const prevStack = nextState.userStackByServer?.[nextState.activeServer] ?? [];
       nextState = {
         ...nextState,
         activeUser: targetSudoUser,
+        userStackByServer: {
+          ...(nextState.userStackByServer ?? { 'LIB-WEB-01': [], BKUW300PS345672: [] }),
+          [nextState.activeServer]: [...prevStack, nextState.activeUser],
+        },
         cwdByServer: {
           ...nextState.cwdByServer,
           [nextState.activeServer]: isLoginShell ? targetHome : cwd,
         },
       };
+      if (targetSudoUser === 'gspvk') {
+        nextState = unlockAchievement(nextState, 'ach-root-gspvk');
+      }
       return { nextState };
     }
   }
@@ -560,7 +594,8 @@ function executeParsedCommand(
       nonFlagArgs.push(arg);
     }
     const candidateArgs =
-      parsed.command === 'grep' && !parsed.args.some((a) => a === '-e' || a.startsWith('--regexp=') || /^-.*e/.test(a))
+      parsed.command === 'grep' &&
+      !parsed.args.some((a) => a === '-e' || a.startsWith('--regexp=') || /^-[^-]*e/.test(a))
         ? nonFlagArgs.slice(1)
         : nonFlagArgs;
     const expandedCandidates = candidateArgs.flatMap((arg) =>
@@ -683,6 +718,40 @@ function executeParsedCommand(
       break;
     }
 
+    case 'echo': {
+      if (hasHelpFlag(parsed.args)) {
+        pushCommandHelp('echo', pushOut);
+        break;
+      }
+      let suppressNewline = false;
+      let interpretEscapes = false;
+      let idx = 0;
+      while (idx < parsed.args.length) {
+        const tok = parsed.args[idx];
+        if (!/^-[neE]+$/.test(tok)) break;
+        if (tok.includes('n')) suppressNewline = true;
+        if (tok.includes('e')) interpretEscapes = true;
+        if (tok.includes('E')) interpretEscapes = false;
+        idx += 1;
+      }
+      let text = parsed.args.slice(idx).join(' ');
+      if (interpretEscapes) {
+        text = text.replace(/\\([nt\\r])/g, (_m, ch: string) => {
+          if (ch === 'n') return '\n';
+          if (ch === 't') return '\t';
+          if (ch === 'r') return '\r';
+          return '\\';
+        });
+      }
+      if (suppressNewline && text === '') {
+        break;
+      }
+      for (const line of text.split('\n')) {
+        pushOut(line);
+      }
+      break;
+    }
+
     case 'date': {
       if (hasHelpFlag(parsed.args)) {
         pushCommandHelp('date', pushOut);
@@ -749,7 +818,8 @@ function executeParsedCommand(
       const psFlags = parsed.args.join(' ');
       if (
         nextState.activeServer === 'BKUW300PS345672' &&
-        (psFlags.includes('aux') ||
+        (/(?:^|\s)-?aux\w*/.test(psFlags) ||
+          /(?:^|\s)-?ax\w*/.test(psFlags) ||
           psFlags.includes('-ef') ||
           psFlags.includes('-e') ||
           psFlags.includes('-a') ||
@@ -808,7 +878,7 @@ function executeParsedCommand(
         break;
       }
       pushOut(
-        `Usage: ${parsed.command} -info [-backup -short] | ${parsed.command} -ls ./root/fsociety/ -a`,
+        `Usage: ${parsed.command} -info [-backup -short] | ${parsed.command} -ls <path> [-a]`,
         'error'
       );
       break;
@@ -1310,7 +1380,16 @@ function executeParsedCommand(
         pushCommandHelp('cd', pushOut);
         break;
       }
-      const target = parsed.args[0] ?? '~';
+      const rawTarget = parsed.args[0] ?? '~';
+      let target = rawTarget;
+      if (rawTarget === '-') {
+        const prev = nextState.oldCwdByServer?.[nextState.activeServer];
+        if (!prev) {
+          pushOut('-bash: cd: OLDPWD not set', 'error');
+          break;
+        }
+        target = prev;
+      }
       const abs = normalizePath(cwd, target, effectiveHome);
       const lookup = getNodeWithTraversal(
         root,
@@ -1325,8 +1404,15 @@ function executeParsedCommand(
       } else if (lookup.node.type !== 'dir') {
         pushOut(`-bash: cd: ${target}: Not a directory`, 'error');
       } else {
+        if (rawTarget === '-') {
+          pushOut(abs);
+        }
         nextState = {
           ...nextState,
+          oldCwdByServer: {
+            ...(nextState.oldCwdByServer ?? {}),
+            [nextState.activeServer]: cwd,
+          },
           cwdByServer: {
             ...nextState.cwdByServer,
             [nextState.activeServer]: abs,
@@ -1572,12 +1658,7 @@ function executeParsedCommand(
         }
 
         if (bytesCount !== null && (cmdName === 'head' || cmdName === 'tail')) {
-          const slicedText =
-            cmdName === 'head'
-              ? res.content.slice(0, bytesCount)
-              : bytesCount === 0
-                ? ''
-                : res.content.slice(-bytesCount);
+          const slicedText = sliceUtf8Bytes(res.content, bytesCount, cmdName === 'tail');
           const byteLines = slicedText === '' ? [] : slicedText.replace(/\n$/, '').split('\n');
           byteLines.forEach((l) => pushOut(l));
         } else {
@@ -1690,11 +1771,57 @@ function executeParsedCommand(
         pushCommandHelp('chmod', pushOut);
         break;
       }
-      if (parsed.args.length < 2) {
+      let recursive = false;
+      let endOfFlags = false;
+      let chmodError: string | null = null;
+      const operands: string[] = [];
+      for (const arg of parsed.args) {
+        if (!endOfFlags && arg === '--') {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && arg === '--recursive') {
+          recursive = true;
+          continue;
+        }
+        if (!endOfFlags && (arg === '--verbose' || arg === '--changes' || arg === '--silent' || arg === '--quiet')) {
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+          // Support symbolic mode removing permissions like `-x` or `-rw` when no mode is set yet
+          if (operands.length === 0 && /^-[rwx]+$/.test(arg)) {
+            operands.push(arg);
+            continue;
+          }
+          if (arg.startsWith('--')) {
+            chmodError = `chmod: unrecognized option '${arg}'`;
+            break;
+          }
+          for (const ch of arg.slice(1)) {
+            if (ch === 'R') recursive = true;
+            else if (ch === 'v' || ch === 'f' || ch === 'c') continue;
+            else {
+              chmodError = `chmod: invalid option -- '${ch}'`;
+              break;
+            }
+          }
+          if (chmodError) break;
+          continue;
+        }
+        operands.push(arg);
+      }
+      if (chmodError) {
+        pushOut(chmodError, 'error');
+        break;
+      }
+      if (operands.length < 2) {
         pushOut('chmod: missing operand', 'error');
         break;
       }
-      const [modeSpec, ...targets] = parsed.args;
+      const [modeSpec, ...rawTargets] = operands;
+      const targets = rawTargets.flatMap((t) =>
+        expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, nextState.canonical.bonusUnlocked)
+      );
       let currentRoot = root;
       for (const target of targets) {
         const abs = normalizePath(cwd, target, effectiveHome);
@@ -1703,7 +1830,8 @@ function executeParsedCommand(
           abs,
           modeSpec,
           effectiveUser,
-          nextState.canonical.bonusUnlocked
+          nextState.canonical.bonusUnlocked,
+          recursive
         );
         if (!res.ok) {
           pushOut(res.error, 'error');
@@ -1727,10 +1855,51 @@ function executeParsedCommand(
         break;
       }
       let recursive = false;
+      let endOfFlags = false;
+      let mkdirError: string | null = null;
       const targets: string[] = [];
-      for (const arg of parsed.args) {
-        if (arg === '-p' || arg === '--parents') recursive = true;
-        else targets.push(arg);
+      for (let i = 0; i < parsed.args.length; i += 1) {
+        const arg = parsed.args[i];
+        if (!endOfFlags && arg === '--') {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && (arg === '--parents' || arg === '--verbose')) {
+          if (arg === '--parents') recursive = true;
+          continue;
+        }
+        if (!endOfFlags && (arg === '-m' || arg === '--mode')) {
+          if (parsed.args[i + 1] === undefined) {
+            mkdirError = `mkdir: option requires an argument -- 'm'`;
+            break;
+          }
+          i += 1;
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith('--mode=')) {
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+          if (arg.startsWith('--')) {
+            mkdirError = `mkdir: unrecognized option '${arg}'`;
+            break;
+          }
+          for (const ch of arg.slice(1)) {
+            if (ch === 'p') recursive = true;
+            else if (ch === 'v') continue;
+            else {
+              mkdirError = `mkdir: invalid option -- '${ch}'`;
+              break;
+            }
+          }
+          if (mkdirError) break;
+          continue;
+        }
+        targets.push(arg);
+      }
+      if (mkdirError) {
+        pushOut(mkdirError, 'error');
+        break;
       }
       if (targets.length === 0) {
         pushOut('mkdir: missing operand', 'error');
@@ -1840,12 +2009,51 @@ function executeParsedCommand(
         pushCommandHelp('touch', pushOut);
         break;
       }
-      if (parsed.args.length === 0) {
+      let endOfFlags = false;
+      let touchError: string | null = null;
+      const targets: string[] = [];
+      for (let i = 0; i < parsed.args.length; i += 1) {
+        const arg = parsed.args[i];
+        if (!endOfFlags && arg === '--') {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && (arg === '-t' || arg === '-d' || arg === '-r' || arg === '--date' || arg === '--reference')) {
+          if (parsed.args[i + 1] === undefined) {
+            touchError = `touch: option requires an argument -- '${arg.replace(/^-+/, '')}'`;
+            break;
+          }
+          i += 1;
+          continue;
+        }
+        if (!endOfFlags && (arg.startsWith('--date=') || arg.startsWith('--reference=') || arg === '--no-create')) {
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+          if (arg.startsWith('--')) {
+            touchError = `touch: unrecognized option '${arg}'`;
+            break;
+          }
+          for (const ch of arg.slice(1)) {
+            if (ch === 'c' || ch === 'a' || ch === 'm' || ch === 'f') continue;
+            touchError = `touch: invalid option -- '${ch}'`;
+            break;
+          }
+          if (touchError) break;
+          continue;
+        }
+        targets.push(arg);
+      }
+      if (touchError) {
+        pushOut(touchError, 'error');
+        break;
+      }
+      if (targets.length === 0) {
         pushOut('touch: missing file operand', 'error');
         break;
       }
       let currentRoot = root;
-      for (const target of parsed.args) {
+      for (const target of targets) {
         const abs = normalizePath(cwd, target, effectiveHome);
         const res = touchFile(
           currentRoot,
@@ -1909,6 +2117,7 @@ function executeParsedCommand(
       const destAbs = normalizePath(cwd, destArg, effectiveHome);
       let currentRoot = root;
       let copiedAny = false;
+      let lastCopiedDest: string | null = null;
 
       for (const srcArg of srcArgs) {
         const srcAbs = normalizePath(cwd, srcArg, effectiveHome);
@@ -1925,6 +2134,7 @@ function executeParsedCommand(
         } else {
           currentRoot = res.nextRoot;
           copiedAny = true;
+          lastCopiedDest = res.finalDestPath;
         }
       }
       nextState = {
@@ -1937,12 +2147,18 @@ function executeParsedCommand(
       if (copiedAny && nextState.activeServer === 'BKUW300PS345672') {
         const status = inspectFsocietyStatus(currentRoot);
         if (status.originalsIntact && status.hasBackupCopy) {
+          const reportedDir =
+            (lastCopiedDest &&
+              status.backupDirs.find(
+                (dir) => lastCopiedDest === dir || lastCopiedDest.startsWith(`${dir}/`)
+              )) ||
+            status.backupDirs[0];
           pushOut(
-            `[SYS] Verified mirror of fsociety artifacts archived at ${status.backupDirs[0]}.`,
+            `[SYS] Verified mirror of fsociety artifacts archived at ${reportedDir}.`,
             'highlight'
           );
           pushOut(
-            `[SYS] Original files in /root/fsociety/ remain intact. Run 'exit' to close the session.`,
+            `[SYS] Original files in /root/fsociety/ remain intact. Run 'exit' to finish the incident review (run 'exit' again to disconnect).`,
             'system'
           );
         }
@@ -2065,20 +2281,69 @@ function executeParsedCommand(
         pushCommandHelp('ssh', pushOut);
         break;
       }
-      const target = parsed.args[0];
+      let sshUserOverride: string | undefined;
+      let target: string | undefined;
+      let invalidFlag: string | null = null;
+      const valuedSshFlags = new Set(['-p', '-i', '-o', '-l', '-J', '-c', '-b', '-F']);
+      for (let i = 0; i < parsed.args.length; i += 1) {
+        const arg = parsed.args[i];
+        if (arg === '--') {
+          target = parsed.args[i + 1];
+          break;
+        }
+        if (valuedSshFlags.has(arg)) {
+          const val = parsed.args[i + 1];
+          if (val === undefined) {
+            invalidFlag = `ssh: option requires an argument -- ${arg.slice(1)}`;
+            break;
+          }
+          if (arg === '-l') {
+            sshUserOverride = val;
+          }
+          i += 1;
+          continue;
+        }
+        if (arg.startsWith('-l') && arg.length > 2) {
+          sshUserOverride = arg.slice(2);
+          continue;
+        }
+        if (/^-(?:[piobFJc][^\s]+|[46qvTtNAX]+)$/.test(arg)) {
+          continue;
+        }
+        if (arg.startsWith('-') && arg.length > 1) {
+          invalidFlag = `ssh: unknown option -- ${arg.slice(1)}`;
+          break;
+        }
+        target = arg;
+        break;
+      }
+      if (invalidFlag) {
+        pushOut(invalidFlag, 'error');
+        break;
+      }
       if (!target) {
         pushOut('usage: ssh [user@]hostname', 'error');
         break;
       }
-      let sshUser = nextState.activeUser;
+      let sshUser = sshUserOverride ?? nextState.activeUser;
       let sshHost = target;
       if (target.includes('@')) {
-        const [u, h] = target.split('@', 2);
+        const atIdx = target.indexOf('@');
+        const u = target.slice(0, atIdx);
+        const h = target.slice(atIdx + 1);
+        if (!u) {
+          pushOut('ssh: missing username', 'error');
+          break;
+        }
         sshUser = u;
         sshHost = h;
       }
       if (!sshHost) {
         pushOut('ssh: missing hostname', 'error');
+        break;
+      }
+      if (!resolveServerTarget(sshHost, nextState.activeServer)) {
+        pushOut(`ssh: Could not resolve hostname ${sshHost}: Name or service not known`, 'error');
         break;
       }
       return {
@@ -2109,9 +2374,14 @@ function executeParsedCommand(
       }
       // root (or sudo su) and passwordless accounts switch immediately and land in the target user's home directory.
       if (effectiveUser === 'root' || targetAccount.password === '') {
+        const prevStack = nextState.userStackByServer?.[nextState.activeServer] ?? [];
         nextState = {
           ...nextState,
           activeUser: targetUser,
+          userStackByServer: {
+            ...(nextState.userStackByServer ?? { 'LIB-WEB-01': [], BKUW300PS345672: [] }),
+            [nextState.activeServer]: [...prevStack, nextState.activeUser],
+          },
           cwdByServer: {
             ...nextState.cwdByServer,
             [nextState.activeServer]: targetAccount.homeDir,
@@ -2138,7 +2408,43 @@ function executeParsedCommand(
     case 'exit':
     case 'logout':
     case 'leave': {
-      if (nextState.activeUser !== 'library-admin' && nextState.activeServer === 'LIB-WEB-01') {
+      const currentStack = nextState.userStackByServer?.[nextState.activeServer] ?? [];
+      if (currentStack.length > 0) {
+        const prevUser = currentStack[currentStack.length - 1];
+        const remainingStack = currentStack.slice(0, -1);
+        const prevHome = server.users[prevUser]?.homeDir ?? `/home/${prevUser}`;
+        nextState = {
+          ...nextState,
+          activeUser: prevUser,
+          userStackByServer: {
+            ...(nextState.userStackByServer ?? { 'LIB-WEB-01': [], BKUW300PS345672: [] }),
+            [nextState.activeServer]: remainingStack,
+          },
+          cwdByServer: {
+            ...nextState.cwdByServer,
+            [nextState.activeServer]: prevHome,
+          },
+        };
+        if (nextState.activeServer === 'BKUW300PS345672') {
+          pushOut('logout');
+          if (nextState.canonical.readReadme && nextState.ending === null) {
+            pushOut(
+              `[SSH] Session returned to ${prevUser}@BKUW300PS345672. Run "exit" to disconnect from CS30.`,
+              'system'
+            );
+          }
+        } else {
+          pushOut(parsed.command);
+        }
+        break;
+      }
+
+      // Backward compatibility for older saves without userStackByServer on LIB-WEB-01
+      if (
+        !nextState.userStackByServer &&
+        nextState.activeUser !== 'library-admin' &&
+        nextState.activeServer === 'LIB-WEB-01'
+      ) {
         const adminHome = server.users['library-admin']?.homeDir ?? '/home/library-admin';
         nextState = {
           ...nextState,
@@ -2153,38 +2459,53 @@ function executeParsedCommand(
       }
 
       if (nextState.activeServer === 'BKUW300PS345672') {
-        if (nextState.activeUser === 'root') {
-          const maintHome = server.users['e_maint']?.homeDir ?? '/home/e_maint';
-          nextState = {
-            ...nextState,
-            activeUser: 'e_maint',
-            cwdByServer: {
-              ...nextState.cwdByServer,
-              'BKUW300PS345672': maintHome,
-            },
-          };
-          pushOut('logout');
-          if (nextState.canonical.readReadme && nextState.ending === null) {
-            pushOut('[SSH] Session returned to e_maint@BKUW300PS345672. Run "exit" to disconnect from CS30.', 'system');
-          }
-          break;
-        }
-
         const status = inspectFsocietyStatus(root);
-        if (nextState.canonical.readReadme && nextState.ending === null) {
-          if (status.originalsIntact && status.hasBackupCopy) {
-            nextState = applyEnding(nextState, 'C');
-            pushOut('Connection to 10.30.14.30 closed.', 'system');
-            pushOut('[AUDIT] Originals preserved. Verified mirror archived. Ending C unlocked.', 'highlight');
+        if (nextState.ending === null) {
+          // If the payload itself was purged or wiped, finalize Ending A even if readme.txt was left behind.
+          if (!status.dirExists || !status.hasDat) {
+            nextState = applyEnding(nextState, 'A');
+            pushOut('[AUDIT] /root/fsociety/fsociety00.dat purged from BKUW300PS345672.', 'highlight');
+            pushOut('[AUDIT] System integrity restored. Ending A unlocked: Corporate Peace.', 'highlight');
             if (nextState.canonical.stealthMonitorSilenced) {
               pushOut(
-                '[STEALTH] fsociety-monitor.service was stopped before exit — zero watchdog alerts forwarded.',
+                '[STEALTH] fsociety-monitor.service was stopped before purge — zero watchdog alerts forwarded.',
                 'highlight'
               );
             }
+            pushOut(
+              '[SYS] Free-roam session kept open on CS30 — type "exit" again to disconnect to LIB-WEB-01.',
+              'system'
+            );
             break;
           }
-          if (status.originalsIntact) {
+
+          // Explain partial edit if user only removed/altered readme.txt while leaving fsociety00.dat on disk,
+          // then still allow clean SSH disconnect back to LIB-WEB-01 so the user is never trapped on CS30.
+          if (status.hasDat && !status.hasReadme) {
+            pushOut(
+              '[AUDIT] /root/fsociety partially altered: fsociety00.dat still remains on disk.',
+              'error'
+            );
+            pushOut(
+              '[HINT] Reconnect to CS30 and delete /root/fsociety/fsociety00.dat to finish purge (Ending A), or restore "LEAVE ME HERE" in /root/fsociety/readme.txt.',
+              'system'
+            );
+          } else if (nextState.canonical.readReadme && status.originalsIntact) {
+            if (status.hasBackupCopy) {
+              nextState = applyEnding(nextState, 'C');
+              pushOut(
+                '[SYS] Ending unlocked. Free-roam session kept open on CS30 — type "exit" again to disconnect to LIB-WEB-01.',
+                'system'
+              );
+              pushOut('[AUDIT] Originals preserved. Verified mirror archived. Ending C unlocked.', 'highlight');
+              if (nextState.canonical.stealthMonitorSilenced) {
+                pushOut(
+                  '[STEALTH] fsociety-monitor.service was stopped before exit — zero watchdog alerts forwarded.',
+                  'highlight'
+                );
+              }
+              break;
+            }
             const elliotProtocolComplete =
               nextState.discoveredClues.includes('elliot-astsu-info') &&
               nextState.discoveredClues.includes('elliot-ps-root') &&
@@ -2192,7 +2513,10 @@ function executeParsedCommand(
               nextState.canonical.readReadme;
             if (elliotProtocolComplete) {
               nextState = applyEnding(nextState, 'D');
-              pushOut('Connection to 10.30.14.30 closed.', 'system');
+              pushOut(
+                '[SYS] Ending unlocked. Free-roam session kept open on CS30 — type "exit" again to disconnect to LIB-WEB-01.',
+                'system'
+              );
               pushOut(
                 '[SCRIPT] Same commands, same silence. Ending D unlocked: The Elliot Protocol.',
                 'highlight'
@@ -2206,7 +2530,10 @@ function executeParsedCommand(
               break;
             }
             nextState = applyEnding(nextState, 'B');
-            pushOut('Connection to 10.30.14.30 closed.', 'system');
+            pushOut(
+              '[SYS] Ending unlocked. Free-roam session kept open on CS30 — type "exit" again to disconnect to LIB-WEB-01.',
+              'system'
+            );
             pushOut('[FSOCIETY] Leave me here. Ending B unlocked: Leave Me Here.', 'highlight');
             if (nextState.canonical.stealthMonitorSilenced) {
               pushOut(
@@ -2218,18 +2545,42 @@ function executeParsedCommand(
           }
         }
 
-        // Disconnect back to LIB-WEB-01 if README wasn't read yet
+        // Disconnect back to origin server/user (LIB-WEB-01 / library-admin by default)
+        const returnTarget = nextState.sshReturnByServer?.['BKUW300PS345672'] ?? {
+          server: 'LIB-WEB-01' as const,
+          user: 'library-admin',
+        };
+        const nextReturnMap = { ...(nextState.sshReturnByServer ?? {}) };
+        delete nextReturnMap['BKUW300PS345672'];
         nextState = {
           ...nextState,
-          activeServer: 'LIB-WEB-01',
-          activeUser: 'library-admin',
+          activeServer: returnTarget.server,
+          activeUser: returnTarget.user,
+          sshReturnByServer: nextReturnMap,
           transitionPhase: 'idle',
         };
         pushOut('Connection to 10.30.14.30 closed.');
         break;
       }
 
-      // On LIB-WEB-01 as library-admin: close VNC console back to Admin Portal
+      // If the player SSH'd back to LIB-WEB-01 from CS30, return to that session instead of closing VNC
+      const libReturnTarget = nextState.sshReturnByServer?.['LIB-WEB-01'];
+      if (libReturnTarget && libReturnTarget.server !== 'LIB-WEB-01') {
+        const nextReturnMap = { ...(nextState.sshReturnByServer ?? {}) };
+        delete nextReturnMap['LIB-WEB-01'];
+        nextState = {
+          ...nextState,
+          activeServer: libReturnTarget.server,
+          activeUser: libReturnTarget.user,
+          sshReturnByServer: nextReturnMap,
+          transitionPhase:
+            libReturnTarget.server === 'BKUW300PS345672' ? 'ecorp_active' : 'idle',
+        };
+        pushOut('Connection to 10.12.4.18 closed.');
+        break;
+      }
+
+      // On LIB-WEB-01 (root of stack): close VNC console back to Admin Portal
       pushOut('Session closed.');
       return {
         nextState: {
@@ -2285,7 +2636,10 @@ function executeParsedCommand(
       const enabled = !nextState.snowActive;
       nextState = { ...nextState, snowActive: enabled };
       nextState = recordClue(nextState, 'hidden-snow');
-      if (nextState.discoveredClues.includes('hidden-lights')) {
+      if (
+        nextState.discoveredClues.includes('hidden-lights') &&
+        nextState.discoveredClues.includes('hidden-tinsel')
+      ) {
         nextState = unlockAchievement(nextState, 'ach-holiday-spirit');
       }
       pushOut(
@@ -2302,7 +2656,10 @@ function executeParsedCommand(
       const enabled = !nextState.garlandActive;
       nextState = { ...nextState, garlandActive: enabled };
       nextState = recordClue(nextState, 'hidden-lights');
-      if (nextState.discoveredClues.includes('hidden-snow')) {
+      if (
+        nextState.discoveredClues.includes('hidden-snow') &&
+        nextState.discoveredClues.includes('hidden-tinsel')
+      ) {
         nextState = unlockAchievement(nextState, 'ach-holiday-spirit');
       }
       pushOut(
@@ -2321,10 +2678,21 @@ function executeParsedCommand(
         pushOut(parsedTinsel.message, 'error');
         break;
       }
+      const recordTinselHoliday = (s: GameState): GameState => {
+        const updated = recordClue(s, 'hidden-tinsel');
+        if (
+          updated.discoveredClues.includes('hidden-snow') &&
+          updated.discoveredClues.includes('hidden-lights')
+        ) {
+          return unlockAchievement(updated, 'ach-holiday-spirit');
+        }
+        return updated;
+      };
       if (parsedTinsel.action === 'toggle') {
         const enabled = !nextState.tinselActive;
         const activeColor = nextState.tinselColor || 'current';
         nextState = { ...nextState, tinselActive: enabled, tinselColor: activeColor };
+        if (enabled) nextState = recordTinselHoliday(nextState);
         const palette = resolveTerminalTinselPalette(activeColor, nextState.activeServer);
         pushOut(
           enabled
@@ -2342,6 +2710,7 @@ function executeParsedCommand(
       if (parsedTinsel.action === 'on') {
         const activeColor = nextState.tinselColor || 'current';
         nextState = { ...nextState, tinselActive: true, tinselColor: activeColor };
+        nextState = recordTinselHoliday(nextState);
         const palette = resolveTerminalTinselPalette(activeColor, nextState.activeServer);
         pushOut(`[VISUAL] Terminal perimeter tinsel activated (${palette.label}).`, 'highlight');
         break;
@@ -2351,6 +2720,7 @@ function executeParsedCommand(
         tinselActive: true,
         tinselColor: parsedTinsel.color,
       };
+      nextState = recordTinselHoliday(nextState);
       const palette = resolveTerminalTinselPalette(parsedTinsel.color, nextState.activeServer);
       pushOut(
         `[VISUAL] Terminal perimeter tinsel set to ${palette.label}.`,
@@ -2360,9 +2730,7 @@ function executeParsedCommand(
     }
 
     case 'princest':
-    case 'принцест':
-    case 'Princest':
-    case 'Принцест': {
+    case 'принцест': {
       pushOut('https://youtu.be/trK8ZP_4lo4?si=jU_Zp9EltkSqp5OG', 'highlight');
       nextState = unlockAchievement(nextState, 'ach-ytp-enjoyer');
       break;
@@ -2451,6 +2819,11 @@ function executeParsedCommand(
 
     case 'apt-get':
     case 'apt': {
+      if (hasHelpFlag(parsed.args)) {
+        pushOut(`Usage: ${parsed.command} [options] command`);
+        pushOut('Commands: update | install <pkg> | reinstall <pkg>');
+        break;
+      }
       const argsLower = parsed.args.map((arg) => arg.toLowerCase());
       const isInstall = argsLower.includes('install') || argsLower.includes('reinstall');
       if (isInstall && argsLower.includes('feelings')) {
@@ -2466,7 +2839,10 @@ function executeParsedCommand(
         pushOut(`${parsed.command}: missing command`, 'error');
       } else if (isInstall) {
         const pkg =
-          parsed.args.find((arg) => !arg.startsWith('-') && arg.toLowerCase() !== 'install') ?? '';
+          parsed.args.find((arg) => {
+            const lower = arg.toLowerCase();
+            return !arg.startsWith('-') && lower !== 'install' && lower !== 'reinstall';
+          }) ?? '';
         pushOut(`E: Unable to locate package ${pkg}`, 'error');
       } else if (argsLower[0] === 'update') {
         pushOut('Reading package lists... Done');
@@ -2504,9 +2880,7 @@ function executeParsedCommand(
       break;
     }
 
-    case 'whiterose':
-    case 'WhiteRose':
-    case 'WHITEROSE': {
+    case 'whiterose': {
       if (nextState.activeServer === 'BKUW300PS345672') {
         pushOut(
           '[whiterose] Time is a construct. Reset the tape as many times as you like — I will still meet you at the same hour.',
@@ -2596,7 +2970,23 @@ function executeParsedCommand(
         pushCommandHelp('whois', pushOut);
         break;
       }
-      const domain = (parsed.args[0] ?? '').trim().toLowerCase();
+      let whoisError: string | null = null;
+      let domainArg = '';
+      for (const arg of parsed.args) {
+        if (arg === '-H' || arg === '--hide-legal' || arg === '--verbose') {
+          continue;
+        }
+        if (arg.startsWith('-') && arg.length > 1) {
+          whoisError = `whois: invalid option -- '${arg.replace(/^-+/, '')}'`;
+          break;
+        }
+        if (!domainArg) domainArg = arg;
+      }
+      if (whoisError) {
+        pushOut(whoisError, 'error');
+        break;
+      }
+      const domain = domainArg.trim().toLowerCase();
       if (!domain) {
         pushOut('Usage: whois <domain>', 'error');
         break;
@@ -2628,8 +3018,7 @@ function executeParsedCommand(
       break;
     }
 
-    case 'iddqd':
-    case 'IDDQD': {
+    case 'iddqd': {
       nextState = unlockAchievement(nextState, 'ach-second-opinion');
       const thought = getElliotThoughtForStage(nextState);
       return {
@@ -2674,6 +3063,18 @@ function executeParsedCommand(
       const targetServer = getServerConfig('BKUW300PS345672');
       const targetUser = 'e_maint';
       const motdLines = targetServer.motd.map((t) => mkLine('system', t));
+      const existingReturn = nextState.sshReturnByServer?.BKUW300PS345672;
+      const returnTarget =
+        nextState.activeServer === 'BKUW300PS345672'
+          ? existingReturn
+          : { server: nextState.activeServer, user: nextState.activeUser };
+      const nextReturnMap = { ...(nextState.sshReturnByServer ?? {}) };
+      if (nextState.activeServer === 'LIB-WEB-01') {
+        delete nextReturnMap['LIB-WEB-01'];
+      }
+      if (returnTarget) {
+        nextReturnMap.BKUW300PS345672 = returnTarget;
+      }
       const next: GameState = {
         ...recordClue(nextState, 'ecorp-ssh-connected'),
         activeServer: 'BKUW300PS345672',
@@ -2683,6 +3084,11 @@ function executeParsedCommand(
           BKUW300PS345672:
             targetServer.users[targetUser]?.homeDir ?? '/home/e_maint',
         },
+        userStackByServer: {
+          'LIB-WEB-01': nextState.userStackByServer?.['LIB-WEB-01'] ?? [],
+          BKUW300PS345672: [],
+        },
+        sshReturnByServer: nextReturnMap,
         transitionPhase: 'dimming',
         terminalLines: [...nextState.terminalLines, ...outputLines, ...motdLines],
       };
@@ -2690,6 +3096,60 @@ function executeParsedCommand(
         nextState: next,
         startEcorpTransition: true,
       };
+    }
+
+    case 'sort':
+    case 'uniq': {
+      const cmdName = parsed.command;
+      const flagArgs: string[] = [];
+      const fileArgs: string[] = [];
+      let endOfFlags = false;
+      for (const arg of parsed.args) {
+        if (!endOfFlags && arg === '--') {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith('-') && arg.length > 1) {
+          flagArgs.push(arg);
+        } else {
+          fileArgs.push(arg);
+        }
+      }
+      if (fileArgs.length === 0) {
+        pushOut(`Usage: ${cmdName} [options] <file...> (or pipe via | ${cmdName})`, 'error');
+        break;
+      }
+      const expandedFiles = fileArgs.flatMap((t) =>
+        expandGlobPaths(root, cwd, effectiveHome, t, effectiveUser, nextState.canonical.bonusUnlocked)
+      );
+      const collectedLines: string[] = [];
+      let hadValidFile = false;
+      for (const target of expandedFiles) {
+        const abs = normalizePath(cwd, target, effectiveHome);
+        const res = readFileContent(
+          root,
+          abs,
+          effectiveUser,
+          nextState.canonical.bonusUnlocked,
+          cmdName
+        );
+        if (!res.ok) {
+          pushOut(res.error, 'error');
+          continue;
+        }
+        hadValidFile = true;
+        const lines = res.content === '' ? [] : res.content.replace(/\n$/, '').split('\n');
+        collectedLines.push(...lines);
+      }
+      if (hadValidFile) {
+        const stageRes = executePipeStage(collectedLines, cmdName, flagArgs);
+        if (!stageRes.ok) {
+          pushOut(stageRes.error, 'error');
+        } else {
+          stageRes.lines.forEach((l) => pushOut(l));
+        }
+      }
+      break;
     }
 
     default: {
@@ -2827,6 +3287,8 @@ function executePipeStage(
         }
       } else if (/^-n\d+$/.test(arg)) {
         n = Number(arg.slice(2));
+      } else if (cmd === 'tail' && /^\+\d+$/.test(arg)) {
+        fromStart = Math.max(1, Number(arg.slice(1)));
       } else if (/^-\d+$/.test(arg)) {
         n = Number(arg.slice(1));
       }
@@ -2846,15 +3308,17 @@ function executePipeStage(
   if (cmd === 'wc') {
     let showL = args.includes('-l') || args.includes('--lines');
     let showW = args.includes('-w') || args.includes('--words');
-    let showC = args.includes('-c') || args.includes('-m') || args.includes('--bytes');
+    let showC = args.includes('-c') || args.includes('--bytes');
+    let showM = args.includes('-m') || args.includes('--chars');
     for (const arg of args) {
       if (arg.startsWith('-') && !arg.startsWith('--')) {
         if (arg.includes('l')) showL = true;
         if (arg.includes('w')) showW = true;
-        if (arg.includes('c') || arg.includes('m')) showC = true;
+        if (arg.includes('c')) showC = true;
+        if (arg.includes('m')) showM = true;
       }
     }
-    if (!showL && !showW && !showC) {
+    if (!showL && !showW && !showC && !showM) {
       showL = true;
       showW = true;
       showC = true;
@@ -2863,10 +3327,12 @@ function executePipeStage(
     const lineCount = cleanLines.length;
     const joined = cleanLines.join('\n');
     const wordCount = joined.trim() === '' ? 0 : joined.trim().split(/\s+/).length;
-    const byteCount = lineCount === 0 ? 0 : joined.length + 1;
+    const charCount = lineCount === 0 ? 0 : Array.from(joined).length + 1;
+    const byteCount = lineCount === 0 ? 0 : new TextEncoder().encode(joined).length + 1;
     const cols: string[] = [];
     if (showL) cols.push(String(lineCount));
     if (showW) cols.push(String(wordCount));
+    if (showM) cols.push(String(charCount));
     if (showC) cols.push(String(byteCount));
     if (cols.length === 1) return { ok: true, lines: [cols[0]] };
     return { ok: true, lines: [cols.map((c) => c.padStart(6)).join(' ').trimStart()] };
@@ -2878,7 +3344,11 @@ function executePipeStage(
     let unique = false;
     let ignoreCase = false;
     for (const arg of args) {
-      if (arg.startsWith('-') && !arg.startsWith('--')) {
+      if (arg === '--reverse') reverse = true;
+      else if (arg === '--numeric-sort') numeric = true;
+      else if (arg === '--unique') unique = true;
+      else if (arg === '--ignore-case') ignoreCase = true;
+      else if (arg.startsWith('-') && !arg.startsWith('--')) {
         if (arg.includes('r')) reverse = true;
         if (arg.includes('n')) numeric = true;
         if (arg.includes('u')) unique = true;
@@ -2911,10 +3381,22 @@ function executePipeStage(
   }
 
   if (cmd === 'uniq') {
-    const count = args.includes('-c');
-    const ignoreCase = args.includes('-i');
-    const dupOnly = args.includes('-d');
-    const uniqueOnly = args.includes('-u');
+    let count = false;
+    let ignoreCase = false;
+    let dupOnly = false;
+    let uniqueOnly = false;
+    for (const arg of args) {
+      if (arg === '--count') count = true;
+      else if (arg === '--ignore-case') ignoreCase = true;
+      else if (arg === '--repeated') dupOnly = true;
+      else if (arg === '--unique') uniqueOnly = true;
+      else if (arg.startsWith('-') && !arg.startsWith('--')) {
+        if (arg.includes('c')) count = true;
+        if (arg.includes('i')) ignoreCase = true;
+        if (arg.includes('d')) dupOnly = true;
+        if (arg.includes('u')) uniqueOnly = true;
+      }
+    }
     const groups: Array<{ line: string; key: string; count: number }> = [];
     for (const line of lines) {
       const key = ignoreCase ? stripAnsi(line).toLowerCase() : stripAnsi(line);
@@ -2938,62 +3420,33 @@ function executePipeStage(
 
   if (cmd === 'grep' || cmd === 'cpuset') {
     const isCpuset = cmd === 'cpuset';
-    let ignoreCase = false;
-    let invert = false;
-    let countOnly = false;
-    let lineNumbers = false;
-    let extendedRegex = false;
-    let fixedStrings = false;
-    let wordMatch = false;
-    let onlyMatching = false;
-    let quiet = false;
-    let maxCount: number | null = null;
-    let beforeContext = 0;
-    let afterContext = 0;
-    const explicitPatterns: string[] = [];
-    const pos: string[] = [];
+    const parsedGrep = isCpuset
+      ? parseGrepArgs([])
+      : parseGrepArgs(args);
+    if (!parsedGrep.ok) {
+      return { ok: false, error: parsedGrep.error };
+    }
+    const {
+      ignoreCase,
+      invert,
+      recursive,
+      countOnly,
+      lineNumbers,
+      extendedRegex,
+      fixedStrings,
+      wordMatch,
+      filesWithMatches,
+      onlyMatching,
+      quiet,
+      maxCount,
+      beforeContext,
+      afterContext,
+      explicitPatterns,
+      positional: pos,
+    } = parsedGrep.options;
 
-    for (let i = 0; i < args.length; i += 1) {
-      const arg = args[i];
-      if (arg.startsWith('-') && arg.length > 1) {
-        if (arg === '--color' || arg.startsWith('--color=')) continue;
-        const chars = arg.slice(1);
-        for (let c = 0; c < chars.length; c += 1) {
-          const ch = chars[c];
-          if (ch === 'i') ignoreCase = true;
-          else if (ch === 'v') invert = true;
-          else if (ch === 'c') countOnly = true;
-          else if (ch === 'n') lineNumbers = true;
-          else if (ch === 'E') extendedRegex = true;
-          else if (ch === 'F') fixedStrings = true;
-          else if (ch === 'w') wordMatch = true;
-          else if (ch === 'o') onlyMatching = true;
-          else if (ch === 'q') quiet = true;
-          else if (ch === 'e') {
-            const rest = chars.slice(c + 1);
-            const pat = rest || args[i + 1];
-            if (pat !== undefined) explicitPatterns.push(pat);
-            if (!rest) i += 1;
-            break;
-          } else if (ch === 'm' || ch === 'A' || ch === 'B' || ch === 'C') {
-            const rest = chars.slice(c + 1);
-            const n = Number(rest || args[i + 1]);
-            if (!rest) i += 1;
-            if (Number.isInteger(n) && n >= 0) {
-              if (ch === 'm') maxCount = n;
-              else if (ch === 'A') afterContext = n;
-              else if (ch === 'B') beforeContext = n;
-              else {
-                beforeContext = n;
-                afterContext = n;
-              }
-            }
-            break;
-          }
-        }
-      } else {
-        pos.push(arg);
-      }
+    if (!isCpuset && recursive) {
+      return { ok: false, error: 'grep: -r is not supported on piped input' };
     }
 
     const patterns = isCpuset
@@ -3026,6 +3479,9 @@ function executePipeStage(
     });
 
     if (quiet) return { ok: true, lines: [] };
+    if (filesWithMatches) {
+      return { ok: true, lines: matchedIdx.size > 0 ? ['(standard input)'] : [] };
+    }
     if (countOnly) return { ok: true, lines: [String(matchedIdx.size)] };
 
     const toEmit = new Set<number>();
@@ -3055,8 +3511,25 @@ function executePipeStage(
   return { ok: false, error: `-bash: ${cmd}: command not found` };
 }
 
-function executeCommandPipeline(state: GameState, parts: string[]): CommandResult {
-  const firstResult = executeParsedCommand(state, parts[0], false);
+function executeCommandPipeline(
+  state: GameState,
+  parts: string[],
+  bypassSudoCheck = false,
+  bypassWhatisitConfirm = false
+): CommandResult {
+  const firstResult = executeParsedCommand(state, parts[0], bypassSudoCheck, bypassWhatisitConfirm);
+  if (firstResult.nextState.pendingPrompt && parts.length > 1) {
+    return {
+      ...firstResult,
+      nextState: {
+        ...firstResult.nextState,
+        pendingPrompt: {
+          ...firstResult.nextState.pendingPrompt,
+          pendingPipelineParts: parts,
+        },
+      },
+    };
+  }
   if (
     firstResult.nextState.pendingPrompt ||
     firstResult.clearTerminal ||
@@ -3075,9 +3548,30 @@ function executeCommandPipeline(state: GameState, parts: string[]): CommandResul
     return firstResult;
   }
 
-  const firstState = firstResult.nextState;
+  let firstState = firstResult.nextState;
+  const firstParsed = parseCommand(parts[0]);
+  if (
+    firstState.activeServer === 'BKUW300PS345672' &&
+    firstParsed &&
+    (firstParsed.command === 'ps' ||
+      (firstParsed.command === 'sudo' && firstParsed.args.includes('ps'))) &&
+    parts.slice(1).some((stage) => {
+      const sp = parseCommand(stage);
+      return (
+        sp &&
+        (sp.command === 'grep' || sp.command === 'egrep' || sp.command === 'fgrep') &&
+        /\broot\b/i.test(sp.args.join(' '))
+      );
+    })
+  ) {
+    firstState = recordClue(firstState, 'elliot-ps-root');
+  }
   const startLineCount = state.terminalLines.length;
-  let lines = firstState.terminalLines.slice(startLineCount).map((line) => line.text);
+  const firstAdded = firstState.terminalLines.slice(startLineCount);
+  const firstErrorLines = firstAdded.filter((line) => line.kind === 'error');
+  let lines = firstAdded
+    .filter((line) => line.kind !== 'error')
+    .map((line) => line.text);
   const extraErrorLines: string[] = [];
 
   for (const stage of parts.slice(1)) {
@@ -3085,14 +3579,21 @@ function executeCommandPipeline(state: GameState, parts: string[]): CommandResul
     if (!stageParsed) continue;
     const stageRes = executePipeStage(lines, stageParsed.command, stageParsed.args);
     if (!stageRes.ok) {
-      extraErrorLines.push(stageRes.error);
+      if (!stageParsed.suppressStderr) {
+        if (stageParsed.mergeStderrToStdout) {
+          lines = stageParsed.suppressStdout ? [] : [stageRes.error];
+          continue;
+        }
+        extraErrorLines.push(stageRes.error);
+      }
       lines = [];
       break;
     }
-    lines = stageRes.lines;
+    lines = stageParsed.suppressStdout ? [] : stageRes.lines;
   }
 
   const rebuiltLines: TerminalLine[] = [
+    ...firstErrorLines,
     ...lines.map((text) => mkLine('output', text)),
     ...extraErrorLines.map((text) => mkLine('error', text)),
   ];
@@ -3101,6 +3602,87 @@ function executeCommandPipeline(state: GameState, parts: string[]): CommandResul
       ...firstState,
       terminalLines: [...firstState.terminalLines.slice(0, startLineCount), ...rebuiltLines],
     },
+    ...(firstResult.playSoundpad ? { playSoundpad: true } : {}),
+    ...(firstResult.playSoundpadFile ? { playSoundpadFile: firstResult.playSoundpadFile } : {}),
+  };
+}
+
+function expandBangBangOutsideQuotes(
+  input: string,
+  previousCommand: string | undefined
+): { value: string; error: string | null } {
+  let inSingle = false;
+  let inDouble = false;
+  let out = '';
+  let found = false;
+  const isBoundary = (ch: string | undefined) => ch === undefined || /[\s|;&()]/.test(ch);
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === '\\' && !inSingle && i + 1 < input.length) {
+      out += ch + input[i + 1];
+      i += 1;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      out += ch;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      out += ch;
+      continue;
+    }
+    if (
+      !inSingle &&
+      !inDouble &&
+      ch === '!' &&
+      input[i + 1] === '!' &&
+      isBoundary(input[i - 1]) &&
+      isBoundary(input[i + 2])
+    ) {
+      found = true;
+      if (!previousCommand) {
+        return { value: input, error: 'bash: !!: event not found' };
+      }
+      out += previousCommand;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+
+  return { value: found ? out : input, error: null };
+}
+
+export function cancelTerminalInput(state: GameState, currentInput: string): GameState {
+  const promptParts = getPromptParts(state);
+  if (state.pendingPrompt) {
+    const displayText =
+      state.pendingPrompt.type === 'whatisit-confirm' ? `${currentInput}^C` : '^C';
+    return {
+      ...state,
+      pendingPrompt: null,
+      terminalLines: [
+        ...state.terminalLines,
+        mkLine('command', `${state.pendingPrompt.promptLabel} ${displayText}`, {
+          prompt: promptParts,
+          commandText: displayText,
+        }),
+      ],
+    };
+  }
+  const text = `${currentInput}^C`;
+  return {
+    ...state,
+    terminalLines: [
+      ...state.terminalLines,
+      mkLine('command', `${promptParts.label} ${text}`, {
+        prompt: promptParts,
+        commandText: text,
+      }),
+    ],
   };
 }
 
@@ -3124,6 +3706,9 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
     if (prompt.type === 'whatisit-confirm') {
       const answer = rawInput.trim().toLowerCase();
       if (answer === 'y' || answer === 'yes') {
+        if (prompt.pendingPipelineParts && prompt.pendingPipelineParts.length > 1) {
+          return executeCommandPipeline(clearedState, prompt.pendingPipelineParts, false, true);
+        }
         return executeParsedCommand(
           clearedState,
           prompt.pendingCommand ?? '',
@@ -3173,14 +3758,45 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
         };
       }
       const targetId: ServerId = auth.targetServer.id;
+      const targetHome = auth.targetServer.users[auth.user]?.homeDir ?? `/home/${auth.user}`;
       const motdLines = auth.targetServer.motd.map((t) => mkLine('system', t));
       const isEnteringEcorp = targetId === 'BKUW300PS345672';
+      const isSameServer = targetId === state.activeServer;
+      const baseAfterClue = isEnteringEcorp
+        ? recordClue(clearedState, 'ecorp-ssh-connected')
+        : clearedState;
+      const nextReturnMap = { ...(clearedState.sshReturnByServer ?? {}) };
+      if (!isSameServer) {
+        if (state.activeServer === 'LIB-WEB-01' && targetId === 'BKUW300PS345672') {
+          delete nextReturnMap['LIB-WEB-01'];
+        }
+        nextReturnMap[targetId] = { server: state.activeServer, user: state.activeUser };
+      }
+      const prevStack = clearedState.userStackByServer?.[targetId] ?? [];
+      const nextStack = isSameServer
+        ? prevStack.length > 0
+          ? [...prevStack, state.activeUser]
+          : []
+        : [];
 
       const nextState: GameState = {
-        ...recordClue(clearedState, 'ecorp-ssh-connected'),
+        ...baseAfterClue,
         activeServer: targetId,
         activeUser: auth.user,
-        transitionPhase: isEnteringEcorp ? 'dimming' : 'idle',
+        cwdByServer: {
+          ...clearedState.cwdByServer,
+          [targetId]: targetHome,
+        },
+        userStackByServer: {
+          ...(clearedState.userStackByServer ?? { 'LIB-WEB-01': [], BKUW300PS345672: [] }),
+          [targetId]: nextStack,
+        },
+        sshReturnByServer: nextReturnMap,
+        transitionPhase: isEnteringEcorp
+          ? isSameServer
+            ? state.transitionPhase
+            : 'dimming'
+          : 'idle',
         terminalLines: [
           ...clearedState.terminalLines,
           ...motdLines,
@@ -3189,7 +3805,7 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
 
       return {
         nextState,
-        startEcorpTransition: isEnteringEcorp,
+        startEcorpTransition: isEnteringEcorp && !isSameServer,
       };
     }
 
@@ -3214,6 +3830,9 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
           [state.activeServer]: true,
         },
       };
+      if (prompt.pendingPipelineParts && prompt.pendingPipelineParts.length > 1) {
+        return executeCommandPipeline(authedState, prompt.pendingPipelineParts, true, false);
+      }
       if (prompt.pendingCommand) {
         return executeParsedCommand(authedState, prompt.pendingCommand, true);
       }
@@ -3235,9 +3854,14 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
         };
       }
       const targetHome = userObj.homeDir ?? `/home/${prompt.targetUser}`;
+      const prevStack = clearedState.userStackByServer?.[clearedState.activeServer] ?? [];
       let nextState: GameState = {
         ...clearedState,
         activeUser: prompt.targetUser,
+        userStackByServer: {
+          ...(clearedState.userStackByServer ?? { 'LIB-WEB-01': [], BKUW300PS345672: [] }),
+          [clearedState.activeServer]: [...prevStack, clearedState.activeUser],
+        },
         cwdByServer: {
           ...clearedState.cwdByServer,
           [clearedState.activeServer]: targetHome,
@@ -3250,20 +3874,10 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
     }
   }
 
-  const rawTrimmed = rawInput.trim();
-  let expansionError: string | null = null;
-  let effectiveInput = rawInput;
-  if (/(^|\s)!!(?=\s|$)/.test(rawTrimmed)) {
-    const previousCommand = state.commandHistory[state.commandHistory.length - 1];
-    if (!previousCommand) {
-      expansionError = 'bash: !!: event not found';
-    } else {
-      effectiveInput = rawInput.replace(
-        /(^|\s)!!(?=\s|$)/g,
-        (_match, leadingSpace: string) => `${leadingSpace}${previousCommand}`
-      );
-    }
-  }
+  const previousCommand = state.commandHistory[state.commandHistory.length - 1];
+  const expanded = expandBangBangOutsideQuotes(rawInput, previousCommand);
+  const expansionError = expanded.error;
+  const effectiveInput = expanded.value;
 
   const trimmed = effectiveInput.trim();
   const promptParts = getPromptParts(state);
@@ -3271,6 +3885,16 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
     prompt: promptParts,
     commandText: effectiveInput,
   });
+
+  if (expansionError) {
+    return {
+      nextState: {
+        ...state,
+        terminalLines: [...state.terminalLines, cmdLine, mkLine('error', expansionError)],
+      },
+    };
+  }
+
   const withHistory: GameState = {
     ...state,
     commandHistory:
@@ -3282,15 +3906,6 @@ export function processTerminalInput(state: GameState, rawInput: string): Comman
 
   if (!trimmed) {
     return { nextState: withHistory };
-  }
-
-  if (expansionError) {
-    return {
-      nextState: {
-        ...withHistory,
-        terminalLines: [...withHistory.terminalLines, mkLine('error', expansionError)],
-      },
-    };
   }
 
   const pipelineParts = splitCommandPipeline(trimmed);

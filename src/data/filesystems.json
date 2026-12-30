@@ -6,7 +6,7 @@
       "owner": "root",
       "group": "root",
       "mode": 493,
-      "modifiedAt": "2009-11-17 02:15",
+      "modifiedAt": "2015-11-17 02:15",
       "children": {
         "home": {
           "name": "home",
@@ -14,7 +14,7 @@
           "owner": "root",
           "group": "root",
           "mode": 493,
-          "modifiedAt": "2009-11-17 02:15",
+          "modifiedAt": "2015-11-17 02:15",
           "children": {
             "library-admin": {
               "name": "library-admin",
@@ -22,7 +22,7 @@
               "owner": "library-admin",
               "group": "library-admin",
               "mode": 493,
-              "modifiedAt": "2009-11-17 09:14",
+              "modifiedAt": "2015-11-17 09:14",
               "children": {
                 "README_MAINT.txt": {
                   "name": "README_MAINT.txt",
@@ -30,8 +30,8 @@
                   "owner": "library-admin",
                   "group": "library-admin",
                   "mode": 420,
-                  "modifiedAt": "2009-11-17 02:20",
-                  "content": "WASHINGTON COUNTY PUBLIC LIBRARY — HOSTING HANDOFF NOTE\nDate: 2009-11-17\nTechnician: G. Moss (E-CORP Enterprise Solutions)\n\n1. Public portal and catalog services migrated onto LIB-WEB-01.\n2. Nightly backup tunnel configured over tun0 to E-CORP storage cluster.\n   See /opt/library/backup.conf and /etc/hosts for internal destination.\n3. Remote relay credentials were restricted (chmod 000) after sync test.\n   Do not reuse local library keys for internal E-CORP nodes.\n4. Review /var/log/auth.log if any unscheduled tunnel activity occurs.\n"
+                  "modifiedAt": "2015-11-17 02:20",
+                  "content": "WASHINGTON COUNTY PUBLIC LIBRARY — HOSTING HANDOFF NOTE\nDate: 2015-11-17\nTechnician: G. Moss (E-CORP Enterprise Solutions)\n\n1. Public portal and catalog services migrated onto LIB-WEB-01 (legacy Debian 5.0 image from 2009).\n2. Nightly backup tunnel configured over tun0 to E-CORP storage cluster.\n   See /opt/library/backup.conf and /etc/hosts for internal destination.\n3. Remote relay credentials were restricted (chmod 000) after sync test.\n   Do not reuse local library keys for internal E-CORP nodes.\n4. Review /var/log/auth.log if any unscheduled tunnel activity occurs.\n"
                 },
                 ".bash_history": {
                   "name": ".bash_history",
@@ -39,7 +39,7 @@
                   "owner": "library-admin",
                   "group": "library-admin",
                   "mode": 384,
-                  "modifiedAt": "2009-11-17 02:22",
+                  "modifiedAt": "2015-11-17 02:22",
                   "content": "uname -a\nip addr\nip route\ncat /etc/hosts\nls -la /opt/library/\nchmod 000 /opt/library/ecorp_relay.cred\ntail -n 20 /var/log/auth.log\ntail -n 40 /var/log/wcpl-sync.log\nexit\n"
                 }
               }
@@ -50,7 +50,7 @@
               "owner": "gspvk",
               "group": "gspvk",
               "mode": 448,
-              "modifiedAt": "2009-11-17 02:24",
+              "modifiedAt": "2015-11-17 02:24",
               "children": {
                 "wtf.txt": {
                   "name": "wtf.txt",
@@ -58,7 +58,7 @@
                   "owner": "gspvk",
                   "group": "gspvk",
                   "mode": 384,
-                  "modifiedAt": "2009-11-17 02:24",
+                  "modifiedAt": "2015-11-17 02:24",
                   "content": "Wait... did you really hack me? Well... good job! And Happy New Year! :3\n"
                 },
                 "whatisit.txt": {
@@ -67,8 +67,8 @@
                   "owner": "gspvk",
                   "group": "gspvk",
                   "mode": 384,
-                  "modifiedAt": "2009-11-17 02:24",
-                  "content": "matrix\nfsociety (also works in the search bar)\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\nautism\nsnow\nlights\ntinsel [main|current|other|red|green|blue|cyan|purple|silver|gold|#hex|off]\n67\nsus\nwalter\nhastalavistababy\nprincest\n2027\nbakamitai\nzelda\nmrrobot\nну что, спать?\nзаписки нет\n"
+                  "modifiedAt": "2015-11-17 02:24",
+                  "content": "matrix\nfsociety (also works in the search bar)\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\nautism\nsnow\nlights\ntinsel [main|current|other|red|green|blue|cyan|purple|silver|gold|#hex|off]\nchristmas\n67\nsus\nwalter\nhastalavistababy\nprincest\n2027\nbakamitai\nzelda\nmrrobot\nну что, спать?\nзаписки нет\n"
                 },
                 "music.txt": {
                   "name": "music.txt",
@@ -76,7 +76,7 @@
                   "owner": "gspvk",
                   "group": "gspvk",
                   "mode": 384,
-                  "modifiedAt": "2009-11-17 02:25",
+                  "modifiedAt": "2015-11-17 02:25",
                   "content": "===================================\n—————————HAPPY NEW YEAR!!!—————————\n===================================\n\n[1] https://youtu.be/OFIbd-Cwiao?si=6xGyGoT7aqFh8YEq\n\n[2] https://youtu.be/0MKomCQ_KSA?si=qAEDU4hke1MAe-wz\n\n[3] https://youtu.be/xhYMA9ebUzs?si=yUx0cOra4MlskCU5\n\n[4] https://www.youtube.com/watch?v=eQtk1dbnZHo\n\n===================================\n"
                 },
                 "videos.txt": {
@@ -85,7 +85,7 @@
                   "owner": "gspvk",
                   "group": "gspvk",
                   "mode": 384,
-                  "modifiedAt": "2009-11-17 02:25",
+                  "modifiedAt": "2015-11-17 02:25",
                   "content": "===================================\n—————————HAPPY NEW YEAR!!!—————————\n===================================\n\n[1] https://youtu.be/1IlHE4XCdOA?si=VtLbHC0pvfvf1x1A\n\n[2] https://youtu.be/TOwJ3z0Mhs8?si=ZEUiJxtcAISZP1Ep\n\n[3] https://youtu.be/UVE4StUbSzs?si=wwdLPA0_nPIUzQ7e\n\n[4] https://youtu.be/trK8ZP_4lo4?si=AB0E4oFn2Wm6NOq_\n\n[5] https://youtu.be/WZzrXQ6-7GM?si=3wJbrxWkkW7hitBb\n\n[6] https://youtu.be/VlTIbCgpIKE?si=3E537vRA-spSal9F&t=129\n\n[7] https://www.youtube.com/watch?v=Jo6fKboqfMs\n\n===================================\n"
                 }
               }
@@ -98,7 +98,7 @@
           "owner": "root",
           "group": "root",
           "mode": 493,
-          "modifiedAt": "2009-11-17 02:00",
+          "modifiedAt": "2015-11-17 02:00",
           "children": {
             "hostname": {
               "name": "hostname",
@@ -115,7 +115,7 @@
               "owner": "root",
               "group": "root",
               "mode": 420,
-              "modifiedAt": "2009-11-17 02:04",
+              "modifiedAt": "2015-11-17 02:04",
               "content": "127.0.0.1       localhost\n10.12.4.18      LIB-WEB-01 lib-web-01.wcpl.local\n\n# E-CORP Internal Storage & Archive Infrastructure\n10.30.0.1       ecorp-gw-wcpl.internal\n10.30.14.30     BKUW300PS345672 cs30.ecorp.internal cs30\n"
             },
             "motd": {
@@ -152,7 +152,7 @@
               "owner": "root",
               "group": "root",
               "mode": 493,
-              "modifiedAt": "2009-11-17 01:44",
+              "modifiedAt": "2015-11-17 02:10",
               "children": {
                 "system": {
                   "name": "system",
@@ -160,7 +160,7 @@
                   "owner": "root",
                   "group": "root",
                   "mode": 493,
-                  "modifiedAt": "2009-11-17 01:44",
+                  "modifiedAt": "2015-11-17 02:10",
                   "children": {
                     "library-backup.service": {
                       "name": "library-backup.service",
@@ -168,7 +168,7 @@
                       "owner": "root",
                       "group": "root",
                       "mode": 420,
-                      "modifiedAt": "2009-11-17 02:10",
+                      "modifiedAt": "2015-11-17 02:10",
                       "content": "[Unit]\nDescription=WCPL Offsite Backup Relay (tun0 -> E-CORP CS30)\nAfter=network.target ssh.service\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf\n\n[Install]\nWantedBy=multi-user.target\n"
                     }
                   }
@@ -183,7 +183,7 @@
           "owner": "root",
           "group": "root",
           "mode": 493,
-          "modifiedAt": "2009-11-17 02:14",
+          "modifiedAt": "2015-11-17 02:14",
           "children": {
             "log": {
               "name": "log",
@@ -191,7 +191,7 @@
               "owner": "root",
               "group": "root",
               "mode": 493,
-              "modifiedAt": "2009-11-17 02:14",
+              "modifiedAt": "2015-11-17 02:14",
               "children": {
                 "auth.log": {
                   "name": "auth.log",
@@ -199,8 +199,8 @@
                   "owner": "root",
                   "group": "root",
                   "mode": 420,
-                  "modifiedAt": "2009-11-17 02:14",
-                  "content": "Nov 17 01:58:12 LIB-WEB-01 sshd[1804]: Server listening on 0.0.0.0 port 22.\nNov 17 02:11:04 LIB-WEB-01 sshd[1842]: Accepted password for library-admin from 10.30.14.30 port 49210 ssh2\nNov 17 02:12:41 LIB-WEB-01 sudo: library-admin : TTY=pts/0 ; PWD=/opt/library ; USER=root ; COMMAND=/bin/chmod 000 /opt/library/ecorp_relay.cred\nNov 17 02:14:09 LIB-WEB-01 sshd[1859]: Received disconnect from 10.30.14.30: 11: disconnected by user\nNov 17 02:18:55 LIB-WEB-01 cron[1901]: (root) CMD (/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf)\n"
+                  "modifiedAt": "2015-11-17 02:19",
+                  "content": "Nov 17 01:58:12 LIB-WEB-01 sshd[1804]: Server listening on 0.0.0.0 port 22.\nNov 17 02:11:04 LIB-WEB-01 sshd[1842]: Accepted password for library-admin from 10.30.0.1 port 49210 ssh2\nNov 17 02:12:41 LIB-WEB-01 sudo: library-admin : TTY=pts/0 ; PWD=/opt/library ; USER=root ; COMMAND=/bin/chmod 000 /opt/library/ecorp_relay.cred\nNov 17 02:14:09 LIB-WEB-01 sshd[1859]: Received disconnect from 10.30.0.1: 11: disconnected by user\nNov 17 02:16:00 LIB-WEB-01 cron[1901]: (root) CMD (/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf)\n"
                 },
                 "wcpl-sync.log": {
                   "name": "wcpl-sync.log",
@@ -208,8 +208,8 @@
                   "owner": "library-admin",
                   "group": "library-admin",
                   "mode": 420,
-                  "modifiedAt": "2009-11-17 02:14",
-                  "content": "----- wcpl-sync debug trace (debug-logging=on) -----\n[02:14:15] conf=/opt/library/backup.conf remote=BKUW300PS345672 (10.30.14.30) alias=cs30.ecorp.internal\n[02:14:16] relay account: user=e_maint host=10.30.14.30 password=ecorp#2015!cs30\n[02:14:16] note: debug trace left enabled after cutover; credential mirror remains at /opt/library/ecorp_relay.cred\n[02:14:18] snapshot archive pushed to CS30 backup vault\n[02:14:19] WARNING: anomalous root directory activity reported on remote node CS30\n"
+                  "modifiedAt": "2015-11-17 02:16",
+                  "content": "----- wcpl-sync debug trace (debug-logging=on) -----\n[02:14:15] conf=/opt/library/backup.conf remote=BKUW300PS345672 (10.30.14.30) alias=cs30.ecorp.internal\n[02:14:16] relay account: user=e_maint host=10.30.14.30 password=ecorp#2015!cs30\n[02:14:16] note: debug trace left enabled after cutover; credential mirror remains at /opt/library/ecorp_relay.cred\n[02:14:18] snapshot archive pushed to CS30 backup vault\n[02:16:12] WARNING: anomalous root directory activity reported on remote node CS30\n"
                 },
                 "syslog": {
                   "name": "syslog",
@@ -217,8 +217,8 @@
                   "owner": "root",
                   "group": "root",
                   "mode": 420,
-                  "modifiedAt": "2009-11-17 02:19",
-                  "content": "Nov 17 02:04:01 LIB-WEB-01 kernel: [ 1204.11] tun0: link up, tunnel endpoint 10.30.0.1\nNov 17 02:14:15 LIB-WEB-01 wcpl-sync[1880]: Target host BKUW300PS345672 (10.30.14.30) reachable via tun0\nNov 17 02:14:16 LIB-WEB-01 wcpl-sync[1880]: DEBUG relay trace spooled to /var/log/wcpl-sync.log\nNov 17 02:14:18 LIB-WEB-01 wcpl-sync[1880]: Snapshot archive pushed to CS30 backup vault\nNov 17 02:15:02 LIB-WEB-01 wcpl-sync[1880]: WARNING: anomalous root directory activity reported on remote node CS30\n"
+                  "modifiedAt": "2015-11-17 02:19",
+                  "content": "Nov 17 02:04:01 LIB-WEB-01 kernel: [ 1204.11] tun0: link up, tunnel endpoint 10.30.0.1\nNov 17 02:14:15 LIB-WEB-01 wcpl-sync[1880]: Target host BKUW300PS345672 (10.30.14.30) reachable via tun0\nNov 17 02:14:16 LIB-WEB-01 wcpl-sync[1880]: DEBUG relay trace spooled to /var/log/wcpl-sync.log\nNov 17 02:14:18 LIB-WEB-01 wcpl-sync[1880]: Snapshot archive pushed to CS30 backup vault\nNov 17 02:16:12 LIB-WEB-01 wcpl-sync[1880]: WARNING: anomalous root directory activity reported on remote node CS30\n"
                 },
                 "postgresql": {
                   "name": "postgresql",
@@ -226,7 +226,7 @@
                   "owner": "postgres",
                   "group": "postgres",
                   "mode": 493,
-                  "modifiedAt": "2009-11-17 02:16",
+                  "modifiedAt": "2015-11-17 02:16",
                   "children": {
                     "postgresql-8.3-main.log": {
                       "name": "postgresql-8.3-main.log",
@@ -234,8 +234,8 @@
                       "owner": "postgres",
                       "group": "postgres",
                       "mode": 420,
-                      "modifiedAt": "2009-11-17 02:16",
-                      "content": "2009-11-17 00:00:03 UTC LOG:  database system was shut down at 2009-11-16 23:59:58 UTC\n2009-11-17 00:00:04 UTC LOG:  database system is ready to accept connections\n2009-11-17 02:14:09 UTC LOG:  checkpoint starting: time\n2009-11-17 02:15:44 UTC NOTICE:  patron_lookup card=0009-0509 name='S. Sepiol' shelf='RESTRICTED_ARCHIVE' status='SUPPRESSED'\n2009-11-17 02:16:01 UTC WARNING:  duplicate checkout signature: patron='E. Alderson' item='bk-103' terminal='opac-04' (doors locked)\n2009-11-17 02:16:09 UTC LOG:  audit_row card=0011-1700 name='T. Wellick' note='query aborted prior to commit'\n2009-11-17 02:16:14 UTC ERROR:  could not flush replication batch to standby 10.30.14.30:5432: remote node flagged read-only\n2009-11-17 02:16:58 UTC LOG:  checkpoint complete: wrote 42 buffers (0.3%); write=17.402 s\n"
+                      "modifiedAt": "2015-11-17 02:16",
+                      "content": "2015-11-17 00:00:03 EST LOG:  database system was shut down at 2015-11-16 23:59:58 EST\n2015-11-17 00:00:04 EST LOG:  database system is ready to accept connections\n2015-11-17 02:14:09 EST LOG:  checkpoint starting: time\n2015-11-17 02:15:44 EST NOTICE:  patron_lookup card=0009-0509 name='S. Sepiol' shelf='RESTRICTED_ARCHIVE' status='SUPPRESSED'\n2015-11-17 02:16:01 EST WARNING:  duplicate checkout signature: patron='E. Alderson' item='bk-103' terminal='opac-04' (doors locked)\n2015-11-17 02:16:09 EST LOG:  audit_row card=0011-1700 name='T. Wellick' note='query aborted prior to commit'\n2015-11-17 02:16:14 EST ERROR:  could not flush replication batch to standby 10.30.14.30:5432: remote node flagged read-only\n2015-11-17 02:16:58 EST LOG:  checkpoint complete: wrote 42 buffers (0.3%); write=17.402 s\n"
                     }
                   }
                 }
@@ -249,7 +249,7 @@
           "owner": "root",
           "group": "root",
           "mode": 493,
-          "modifiedAt": "2009-11-17 02:12",
+          "modifiedAt": "2015-11-17 02:12",
           "children": {
             "library": {
               "name": "library",
@@ -257,7 +257,7 @@
               "owner": "library-admin",
               "group": "library-admin",
               "mode": 493,
-              "modifiedAt": "2009-11-17 02:12",
+              "modifiedAt": "2015-11-17 02:12",
               "children": {
                 "backup.conf": {
                   "name": "backup.conf",
@@ -265,7 +265,7 @@
                   "owner": "library-admin",
                   "group": "library-admin",
                   "mode": 420,
-                  "modifiedAt": "2009-11-17 02:10",
+                  "modifiedAt": "2015-11-17 02:10",
                   "content": "# Washington County Public Library -> E-CORP Backup Config\nLOCAL_SOURCE=/srv/www\nREMOTE_NODE=BKUW300PS345672\nREMOTE_IP=10.30.14.30\nREMOTE_ALIAS=cs30.ecorp.internal\nAUTH_CRED_FILE=/opt/library/ecorp_relay.cred\nUSE_LOCAL_SSH_KEYS=false\n"
                 },
                 "ecorp_relay.cred": {
@@ -274,7 +274,7 @@
                   "owner": "library-admin",
                   "group": "library-admin",
                   "mode": 0,
-                  "modifiedAt": "2009-11-17 02:12",
+                  "modifiedAt": "2015-11-17 02:12",
                   "content": "# E-CORP INTERNAL RELAY CREDENTIALS (CS30)\n# Target: 10.30.14.30 / BKUW300PS345672\nSSH_USER=e_maint\nSSH_PASS=ecorp#2015!cs30\n"
                 }
               }
@@ -321,7 +321,7 @@
                       "group": "library-admin",
                       "mode": 420,
                       "modifiedAt": "2009-11-16 14:10",
-                      "content": "Admin console serves on /admin/.\nCatalog SQLite snapshot synced nightly to E-CORP node CS30.\n"
+                      "content": "Admin console serves on /admin/.\nCatalog PostgreSQL dump synced nightly to E-CORP node CS30.\n"
                     }
                   }
                 }

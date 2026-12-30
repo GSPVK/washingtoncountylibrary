@@ -38,6 +38,12 @@ const LEGACY_GSPVK_WHATISIT_CONTENT_V2 =
   'matrix\nfsociety (also works in the search bar)\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\nautism\nsnow\nlights\n';
 const LEGACY_GSPVK_WHATISIT_CONTENT_V3 =
   'matrix\nfsociety (also works in the search bar)\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\nautism\nsnow\nlights\n67\nsus\nwalter\nhastalavistababy\nprincest\n2027\nbakamitai\nzelda\nmrrobot\nну что, спать?\nзаписки нет\n';
+const LEGACY_GSPVK_WHATISIT_CONTENT_V4 =
+  'matrix\nfsociety (also works in the search bar)\nhello\niddqd\nredwheelbarrow\nwhiterose\nlove\nautism\nsnow\nlights\ntinsel [main|current|other|red|green|blue|cyan|purple|silver|gold|#hex|off]\n67\nsus\nwalter\nhastalavistababy\nprincest\n2027\nbakamitai\nzelda\nmrrobot\nну что, спать?\nзаписки нет\n';
+const LEGACY_ADMIN_NOTES_SQLITE =
+  'Admin console serves on /admin/.\nCatalog SQLite snapshot synced nightly to E-CORP node CS30.\n';
+const CURRENT_ADMIN_NOTES_POSTGRES =
+  'Admin console serves on /admin/.\nCatalog PostgreSQL dump synced nightly to E-CORP node CS30.\n';
 
 /** Renames legacy README.TXT nodes to readme.txt (and upgrades the default note text) recursively. */
 export function migrateReadmeNodes(node: VfsNode): void {
@@ -221,6 +227,11 @@ export function createInitialGameState(
     consoleOpen: false,
     activeServer: 'LIB-WEB-01',
     activeUser: 'library-admin',
+    userStackByServer: {
+      'LIB-WEB-01': [],
+      BKUW300PS345672: [],
+    },
+    sshReturnByServer: {},
     sudoAuthenticatedServers: {},
     cwdByServer: {
       'LIB-WEB-01': '/home/library-admin',
@@ -370,6 +381,100 @@ export function loadGameState(
           .join(CURRENT_CS30_PASSWORD);
       }
     }
+    // Upgrade legacy 2009 incident logs, notes.txt (SQLite -> PostgreSQL), and LIB-WEB-01 service dates on existing saves.
+    const adminNotesNode = getNodeDirect(loadedFilesystems['LIB-WEB-01'], '/srv/www/admin/notes.txt');
+    if (adminNotesNode?.type === 'file' && adminNotesNode.content === LEGACY_ADMIN_NOTES_SQLITE) {
+      adminNotesNode.content = CURRENT_ADMIN_NOTES_POSTGRES;
+    }
+    for (const incidentPath of [
+      '/',
+      '/home',
+      '/etc',
+      '/etc/hosts',
+      '/etc/systemd',
+      '/etc/systemd/system',
+      '/etc/systemd/system/library-backup.service',
+      '/var/log/auth.log',
+      '/var/log/wcpl-sync.log',
+      '/var/log/syslog',
+      '/var/log/postgresql',
+      '/var/log/postgresql/postgresql-8.3-main.log',
+      '/opt/library',
+      '/opt/library/backup.conf',
+      '/opt/library/ecorp_relay.cred',
+      '/home/library-admin/README_MAINT.txt',
+      '/home/library-admin/.bash_history',
+      '/home/gspvk',
+      '/home/gspvk/wtf.txt',
+      '/home/gspvk/whatisit.txt',
+      '/home/gspvk/music.txt',
+      '/home/gspvk/videos.txt',
+    ]) {
+      const node = getNodeDirect(loadedFilesystems['LIB-WEB-01'], incidentPath);
+      if (!node) continue;
+      if (typeof node.modifiedAt === 'string' && node.modifiedAt.startsWith('2009-11-17')) {
+        node.modifiedAt = node.modifiedAt.replace('2009-11-17', '2015-11-17');
+      }
+      if (
+        incidentPath === '/var/log/wcpl-sync.log' &&
+        node.type === 'file' &&
+        typeof node.content === 'string'
+      ) {
+        if (node.content.includes('[02:14:19] WARNING: anomalous root directory activity')) {
+          node.content = node.content.replace(
+            '[02:14:19] WARNING: anomalous root directory activity',
+            '[02:16:12] WARNING: anomalous root directory activity'
+          );
+          if (node.modifiedAt === '2015-11-17 02:14') {
+            node.modifiedAt = '2015-11-17 02:16';
+          }
+        }
+      }
+      if (
+        incidentPath === '/var/log/syslog' &&
+        node.type === 'file' &&
+        typeof node.content === 'string'
+      ) {
+        node.content = node.content.replace(
+          'Nov 17 02:15:02 LIB-WEB-01 wcpl-sync[1880]: WARNING:',
+          'Nov 17 02:16:12 LIB-WEB-01 wcpl-sync[1880]: WARNING:'
+        );
+      }
+      if (
+        incidentPath === '/var/log/auth.log' &&
+        node.type === 'file' &&
+        typeof node.content === 'string'
+      ) {
+        node.content = node.content
+          .replace('from 10.30.14.30 port 49210', 'from 10.30.0.1 port 49210')
+          .replace('from 10.30.14.30: 11:', 'from 10.30.0.1: 11:');
+        if (node.modifiedAt === '2015-11-17 02:14') {
+          node.modifiedAt = '2015-11-17 02:19';
+        }
+      }
+      if (
+        incidentPath === '/var/log/postgresql/postgresql-8.3-main.log' &&
+        node.type === 'file' &&
+        typeof node.content === 'string'
+      ) {
+        node.content = node.content
+          .split('2009-11-17')
+          .join('2015-11-17')
+          .split('2009-11-16')
+          .join('2015-11-16')
+          .split(' UTC ')
+          .join(' EST ');
+      }
+      if (
+        incidentPath === '/home/library-admin/README_MAINT.txt' &&
+        node.type === 'file' &&
+        typeof node.content === 'string' &&
+        node.content.includes('Date: 2009-11-17')
+      ) {
+        node.content = node.content.replace('Date: 2009-11-17', 'Date: 2015-11-17');
+      }
+    }
+
     const loadedServices: Record<ServerId, Record<string, SystemdServiceState>> = {
       'LIB-WEB-01': mergeDefaultServices(
         parsed.services?.['LIB-WEB-01'],
@@ -380,9 +485,40 @@ export function loadGameState(
         fallback.services.BKUW300PS345672
       ),
     };
+    for (const svc of Object.values(loadedServices['LIB-WEB-01'])) {
+      if (typeof svc.startedAt === 'string' && svc.startedAt.startsWith('2009-11-17')) {
+        svc.startedAt = svc.startedAt.replace('2009-11-17', '2015-11-17');
+      }
+      if (svc.name === 'ssh.service') {
+        for (const log of svc.logs ?? []) {
+          log.message = log.message
+            .replace('from 10.30.14.30 port 49210', 'from 10.30.0.1 port 49210')
+            .replace('from 10.30.14.30: 11:', 'from 10.30.0.1: 11:');
+        }
+      }
+      if (svc.name === 'library-backup.service') {
+        for (const log of svc.logs ?? []) {
+          if (
+            log.timestamp === 'Nov 17 02:15:02' &&
+            log.message.startsWith('WARNING: anomalous root directory activity')
+          ) {
+            log.timestamp = 'Nov 17 02:16:12';
+          }
+        }
+      }
+    }
     for (const svc of Object.values(loadedServices.BKUW300PS345672)) {
       if (typeof svc.startedAt === 'string' && svc.startedAt.startsWith('2009-11-17')) {
         svc.startedAt = svc.startedAt.replace('2009-11-17', '2015-11-17');
+      }
+      if (typeof svc.startedAt === 'string' && svc.startedAt.endsWith(' UTC')) {
+        svc.startedAt = `${svc.startedAt.slice(0, -4)} EST`;
+      }
+      if (svc.name === 'sshd.service' && svc.execStart === '/usr/sbin/sshd -D -o PermitRootLogin=no') {
+        svc.execStart = '/usr/sbin/sshd -D';
+      }
+      if (svc.name === 'fsociety-monitor.service' && svc.startedAt === '2015-11-17 02:16:08 EST') {
+        svc.startedAt = '2015-11-17 02:16:06 EST';
       }
       for (const log of svc.logs ?? []) {
         if (log.message === 'eth0: link up 1000Mb/s Full Duplex (10.30.14.30/24)') {
@@ -413,6 +549,7 @@ export function loadGameState(
             LEGACY_GSPVK_WHATISIT_CONTENT,
             LEGACY_GSPVK_WHATISIT_CONTENT_V2,
             LEGACY_GSPVK_WHATISIT_CONTENT_V3,
+            LEGACY_GSPVK_WHATISIT_CONTENT_V4,
           ],
         ],
         [
@@ -471,6 +608,18 @@ export function loadGameState(
         ...fallback.cwdByServer,
         ...(parsed.cwdByServer ?? {}),
       },
+      userStackByServer: {
+        'LIB-WEB-01': Array.isArray(parsed.userStackByServer?.['LIB-WEB-01'])
+          ? parsed.userStackByServer['LIB-WEB-01']
+          : [],
+        BKUW300PS345672: Array.isArray(parsed.userStackByServer?.BKUW300PS345672)
+          ? parsed.userStackByServer.BKUW300PS345672
+          : [],
+      },
+      sshReturnByServer:
+        parsed.sshReturnByServer && typeof parsed.sshReturnByServer === 'object'
+          ? parsed.sshReturnByServer
+          : {},
       canonical: {
         ...fallback.canonical,
         ...(parsed.canonical ?? {}),

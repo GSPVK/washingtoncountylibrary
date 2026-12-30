@@ -13,7 +13,7 @@
         "execStart": "/usr/sbin/nginx -g \"daemon on; master_process on;\"",
         "memory": "18.4M",
         "user": "www-data",
-        "startedAt": "2009-11-17 01:44:10 EST",
+        "startedAt": "2015-11-17 01:44:10 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:44:10",
@@ -47,7 +47,7 @@
         "execStart": "/usr/lib/postgresql/8.3/bin/postgres -D /var/lib/postgresql/8.3/main",
         "memory": "64.2M",
         "user": "postgres",
-        "startedAt": "2009-11-17 01:44:18 EST",
+        "startedAt": "2015-11-17 01:44:18 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:44:18",
@@ -75,7 +75,7 @@
         "execStart": "/usr/sbin/sshd -D",
         "memory": "6.8M",
         "user": "root",
-        "startedAt": "2009-11-17 01:58:12 EST",
+        "startedAt": "2015-11-17 01:58:12 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:58:12",
@@ -87,13 +87,13 @@
             "timestamp": "Nov 17 02:11:04",
             "unit": "ssh.service",
             "pid": 1842,
-            "message": "Accepted password for library-admin from 10.30.14.30 port 49210 ssh2"
+            "message": "Accepted password for library-admin from 10.30.0.1 port 49210 ssh2"
           },
           {
             "timestamp": "Nov 17 02:14:09",
             "unit": "ssh.service",
             "pid": 1859,
-            "message": "Received disconnect from 10.30.14.30: 11: disconnected by user"
+            "message": "Received disconnect from 10.30.0.1: 11: disconnected by user"
           }
         ]
       },
@@ -109,16 +109,10 @@
         "execStart": "/usr/sbin/cron -f",
         "memory": "3.1M",
         "user": "root",
-        "startedAt": "2009-11-17 01:44:22 EST",
+        "startedAt": "2015-11-17 01:44:22 EST",
         "logs": [
           {
-            "timestamp": "Nov 17 02:00:01",
-            "unit": "cron.service",
-            "pid": 1901,
-            "message": "(root) CMD (/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf)"
-          },
-          {
-            "timestamp": "Nov 17 02:18:55",
+            "timestamp": "Nov 17 02:16:00",
             "unit": "cron.service",
             "pid": 1901,
             "message": "(root) CMD (/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf)"
@@ -137,7 +131,7 @@
         "execStart": "/usr/local/bin/wcpl-sync --conf /opt/library/backup.conf",
         "memory": "0B",
         "user": "root",
-        "startedAt": "2009-11-17 02:14:15 EST",
+        "startedAt": "2015-11-17 02:14:15 EST",
         "logs": [
           {
             "timestamp": "Nov 17 02:14:15",
@@ -152,7 +146,7 @@
             "message": "Snapshot archive pushed to CS30 backup vault"
           },
           {
-            "timestamp": "Nov 17 02:15:02",
+            "timestamp": "Nov 17 02:16:12",
             "unit": "library-backup.service",
             "pid": 1880,
             "message": "WARNING: anomalous root directory activity reported on remote node CS30"
@@ -170,10 +164,10 @@
         "enabled": true,
         "type": "notify",
         "pid": 3890,
-        "execStart": "/usr/sbin/sshd -D -o PermitRootLogin=no",
+        "execStart": "/usr/sbin/sshd -D",
         "memory": "8.4M",
         "user": "root",
-        "startedAt": "2015-11-17 01:02:00 UTC",
+        "startedAt": "2015-11-17 01:02:00 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:02:00",
@@ -207,7 +201,7 @@
         "execStart": "/opt/ecorp/bin/ecorp-agent --node BKUW300PS345672 --cluster CS30",
         "memory": "42.6M",
         "user": "root",
-        "startedAt": "2015-11-17 01:02:05 UTC",
+        "startedAt": "2015-11-17 01:02:05 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:02:05",
@@ -235,7 +229,7 @@
         "execStart": "/sbin/auditd",
         "memory": "11.2M",
         "user": "root",
-        "startedAt": "2015-11-17 01:01:48 UTC",
+        "startedAt": "2015-11-17 01:01:48 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:01:48",
@@ -263,7 +257,7 @@
         "execStart": "/lib/systemd/systemd-journald",
         "memory": "384.0M",
         "user": "root",
-        "startedAt": "2015-11-17 01:01:38 UTC",
+        "startedAt": "2015-11-17 01:01:38 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:01:38",
@@ -285,7 +279,7 @@
         "execStart": "/usr/lib/postgresql/9.4/bin/postgres -D /var/lib/postgresql/9.4/main -c config_file=/etc/postgresql/9.4/main/postgresql.conf",
         "memory": "65536.0M",
         "user": "postgres",
-        "startedAt": "2015-11-17 01:02:12 UTC",
+        "startedAt": "2015-11-17 01:02:12 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:02:12",
@@ -319,7 +313,7 @@
         "execStart": "/usr/bin/redis-server 127.0.0.1:6379 --maxmemory 16gb --save 900 1",
         "memory": "16384.0M",
         "user": "redis",
-        "startedAt": "2015-11-17 01:02:18 UTC",
+        "startedAt": "2015-11-17 01:02:18 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:02:18",
@@ -347,7 +341,7 @@
         "execStart": "/opt/ecorp/bin/ledger-engine --shard cs30-03 --db postgresql://ledger@127.0.0.1:5432/debt --cache 127.0.0.1:6379",
         "memory": "32768.0M",
         "user": "ecorp",
-        "startedAt": "2015-11-17 01:02:24 UTC",
+        "startedAt": "2015-11-17 01:02:24 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:02:24",
@@ -375,7 +369,7 @@
         "execStart": "/usr/sbin/nginx -g \"daemon on; master_process on;\"",
         "memory": "512.0M",
         "user": "root",
-        "startedAt": "2015-11-17 01:02:30 UTC",
+        "startedAt": "2015-11-17 01:02:30 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:02:30",
@@ -403,7 +397,7 @@
         "execStart": "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
         "memory": "768.0M",
         "user": "root",
-        "startedAt": "2015-11-17 01:02:36 UTC",
+        "startedAt": "2015-11-17 01:02:36 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:02:36",
@@ -431,7 +425,7 @@
         "execStart": "/usr/sbin/rsyslogd -n",
         "memory": "64.0M",
         "user": "syslog",
-        "startedAt": "2015-11-17 01:01:52 UTC",
+        "startedAt": "2015-11-17 01:01:52 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:01:52",
@@ -459,7 +453,7 @@
         "execStart": "/usr/sbin/chronyd -f /etc/chrony/chrony.conf",
         "memory": "8.0M",
         "user": "_chrony",
-        "startedAt": "2015-11-17 01:01:55 UTC",
+        "startedAt": "2015-11-17 01:01:55 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:01:55",
@@ -487,7 +481,7 @@
         "execStart": "/usr/bin/python3 /usr/bin/fail2ban-server -xf start",
         "memory": "42.0M",
         "user": "root",
-        "startedAt": "2015-11-17 01:01:58 UTC",
+        "startedAt": "2015-11-17 01:01:58 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:01:58",
@@ -515,7 +509,7 @@
         "execStart": "/etc/init.d/networking start",
         "memory": "0B",
         "user": "root",
-        "startedAt": "2015-11-17 01:01:42 UTC",
+        "startedAt": "2015-11-17 01:01:42 EST",
         "logs": [
           {
             "timestamp": "Nov 17 01:01:42",
@@ -537,7 +531,7 @@
         "execStart": "/usr/local/sbin/watchdog-helper --watch /root/fsociety --quiet",
         "memory": "4.2M",
         "user": "root",
-        "startedAt": "2015-11-17 02:16:08 UTC",
+        "startedAt": "2015-11-17 02:16:06 EST",
         "logs": [
           {
             "timestamp": "Nov 17 02:16:06",

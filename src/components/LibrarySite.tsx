@@ -542,7 +542,7 @@ export function LibrarySite({
 
   const currentQuote = quotes[activeQuoteIdx] ?? quotes[0];
 
-  // Interactive Top 10 Literary Quotes video-block playback loop
+  // Interactive Top 11 Literary Quotes video-block playback loop
   useEffect(() => {
     if (!isPlayingVideo) return;
     const timer = window.setInterval(() => {
@@ -1206,11 +1206,11 @@ export function LibrarySite({
                   </div>
                 </div>
 
-                {/* Teaser to Top 10 Literary Quotes */}
+                {/* Teaser to Top 11 Literary Quotes */}
                 <section className="border-2 [border-style:groove] border-[#9ab0c9] bg-[#f3f7fc] p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                   <div>
                     <h3 className="font-editorial text-[13.5px] font-bold text-[#000066]">
-                      Video Feature: Top 10 Literary Quotes (Archive Edition)
+                      Video Feature: Top {quotes.length} Literary Quotes (Archive Edition)
                     </h3>
                     <p className="text-[11px] text-[#33465f]">
                       Watch our digitized reading room compilation featuring curated passages from classic literature and community marginalia.
@@ -2196,7 +2196,7 @@ export function LibrarySite({
                     HTTP 404 — Document Not Found
                   </h2>
                   <span className="font-terminal text-[10.5px] text-[#4b5e77]">
-                    LIB-WEB-01 / Apache Legacy Handler
+                    LIB-WEB-01 / nginx Legacy Handler
                   </span>
                 </div>
 
@@ -2242,6 +2242,46 @@ export function LibrarySite({
               </section>
             )}
           </main>
+        </div>
+
+        {/* Compact Mobile Strip for Reactive Visitor Counter & Weather Box */}
+        <div className="md:hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-t-2 border-[#a3b5cb] bg-[#e9eff6] p-2.5">
+          <div className="border-2 border-[#a8b8cc] bg-[#dfe7f2] p-2 text-center flex flex-col justify-center">
+            <div className="text-[10px] font-bold text-[#243957] mb-1">
+              You are visitor number:
+            </div>
+            <div>
+              <span
+                data-testid="mobile-visitor-counter-value"
+                title={visitorCounter.anomalyTitle}
+                className={`wcpl-counter-box inline-block px-2 py-0.5 text-[13px] font-bold ${
+                  visitorCounter.anomalyTitle ? 'text-[#ff7b7b]' : ''
+                }`}
+              >
+                {visitorCounter.display}
+              </span>
+            </div>
+          </div>
+
+          <div data-testid="mobile-weather-widget" className="wcpl-panel-box">
+            <div className="wcpl-panel-header px-2 py-1 text-[11px] font-bold text-white">
+              Local Weather
+            </div>
+            <div className="p-2 text-[11px] text-[#223042] space-y-1">
+              <div className="flex items-center justify-between font-bold">
+                <span>Washington Co.</span>
+                <span className="tabular-nums text-[#003399]">{weather.temp}</span>
+              </div>
+              <div className="text-[10.5px] text-[#435670]">{weather.condition}</div>
+              <div
+                className={`border-t border-dotted border-[#b3c4d8] pt-1 text-[10.5px] leading-snug ${
+                  weather.isStrange ? 'font-bold italic text-[#7a1c1c]' : 'text-[#435670]'
+                }`}
+              >
+                {weather.detail}
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Classic Late-2000s Municipal Footer (No admin link here — strictly top-right header only) */}

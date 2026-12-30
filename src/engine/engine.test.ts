@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAnsiSegments, stripAnsi } from './ansi';
 import { authenticatePortal } from './auth';
+import { sampleTailFollowLine } from './debianDiagnostics';
 import {
   createInitialGameState,
   loadGameState,
@@ -23,6 +24,8 @@ import {
   parsePingArgs,
   resolvePingTarget,
 } from './ping';
+import { parseCommand } from './parser';
+import { shouldResetSnowCycleOnResize } from './shovelerDialogue';
 import {
   calculateQuizScore,
   CAR_QUIZ_QUESTIONS,
@@ -38,9 +41,15 @@ import {
   getBasePath,
   isFsocietyHiddenRoute,
 } from './routing';
-import { ALL_ACHIEVEMENTS, getVaultKeepsakeNote } from './story';
+import {
+  ALL_ACHIEVEMENTS,
+  applyEnding,
+  getVaultKeepsakeNote,
+  getVaultKeepsakeNoteInfo,
+} from './story';
 import { resolveTabCompletion } from './tabComplete';
 import {
+  cancelTerminalInput,
   FEELINGS_INSTALL_OUTPUT,
   getPromptParts,
   processTerminalInput,
@@ -158,9 +167,11 @@ test('date command and new VFS timestamps use current browser time while plot lo
   assert.ok(notesNode?.modifiedAt.startsWith(currentYear));
   assert.ok(draftsNode?.modifiedAt.startsWith(currentYear));
 
-  // Pre-existing plot log keeps historical date
+  // Pre-existing 2015 incident log uses 2015-11-17 while base OS setup stays 2009-11-17
   const authLog = getNodeDirect(res.state.filesystems['LIB-WEB-01'], '/var/log/auth.log');
-  assert.equal(authLog?.modifiedAt, '2009-11-17 02:14');
+  assert.equal(authLog?.modifiedAt, '2015-11-17 02:19');
+  const setupLog = getNodeDirect(res.state.filesystems['LIB-WEB-01'], '/root/setup.log');
+  assert.equal(setupLog?.modifiedAt, '2009-11-17 01:00');
 });
 
 test('nano enforces VFS permissions, creates/edits multiline files, and persists edits', () => {
@@ -685,7 +696,7 @@ test('site Easter eggs react dynamically to CS30 connection, revisits, and 404 r
   state = runCmds(state, ['ssh e_maint@10.30.14.30', 'ecorp#2015!cs30']).state;
   const postFsoc = resolveCatalogSearch('fsociety', state);
   assert.equal(postFsoc.fsocietyPayload?.progressionLine, 'You made it further than expected.');
-  assert.equal(getDeterministicVisitorCounter(48220, state).display, '00000001');
+  assert.equal(getDeterministicVisitorCounter(48220, state).display, '000001');
   assert.equal(getWeatherWidgetData(state).detail, 'There is something in the air tonight.');
 
   // Repeated revisit memory
@@ -699,7 +710,7 @@ test('site Easter eggs react dynamically to CS30 connection, revisits, and 404 r
   };
   const revisitFsoc = resolveCatalogSearch('fsociety', state);
   assert.ok(revisitFsoc.fsocietyPayload?.revisitNote);
-  assert.equal(getDeterministicVisitorCounter(48220, state).display, '00000216');
+  assert.equal(getDeterministicVisitorCounter(48220, state).display, '000216');
 
   // GitHub Pages safe 404 detection (subpath repos like /fsociety/ must NOT false-trigger 404)
   assert.equal(detectNotFoundPath('/fsociety/', ''), null);
@@ -1150,6 +1161,7 @@ test('gspvk on LIB-WEB-01 requires password 8008513377, lands in home and return
         'snow',
         'lights',
         'tinsel [main|current|other|red|green|blue|cyan|purple|silver|gold|#hex|off]',
+        'christmas',
         '67',
         'sus',
         'walter',
@@ -2544,3 +2556,699 @@ test('help <cmd>, man <cmd>, --help, sudo modes, ps -u, pipes, and Tab completio
   const csHelp = stripAnsi(cs30.terminalLines.map((l) => l.text).join('\n'));
   assert.ok(csHelp.includes('astsu / astu'));
 });
+
+test('partial /root/fsociety edits avoid ending dead-zone and free-roam exit stays consistent', () => {
+  // Removing only fsociety00.dat resolves Ending A cleanly on exit (and second exit returns to LIB-WEB-01)
+  let stateDat = createInitialGameState('admin');
+  stateDat = runCmds(stateDat, [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'sudo cat /root/fsociety/readme.txt',
+    'ecorp#2015!cs30',
+    'sudo rm /root/fsociety/fsociety00.dat',
+    'exit',
+  ]).state;
+  assert.equal(stateDat.ending, 'A');
+  assert.equal(stateDat.activeServer, 'BKUW300PS345672');
+  const secondExit = runCmds(stateDat, ['exit']).state;
+  assert.equal(secondExit.activeServer, 'LIB-WEB-01');
+
+  // Removing only readme.txt while fsociety00.dat remains warns clearly and disconnects cleanly to LIB-WEB-01
+  let stateReadme = createInitialGameState('admin');
+  stateReadme = runCmds(stateReadme, [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'sudo cat /root/fsociety/readme.txt',
+    'ecorp#2015!cs30',
+    'sudo rm /root/fsociety/readme.txt',
+    'exit',
+  ]).state;
+  assert.equal(stateReadme.ending, null);
+  assert.equal(stateReadme.activeServer, 'LIB-WEB-01');
+  assert.ok(
+    stateReadme.terminalLines.some((l) => l.text.includes('fsociety00.dat still remains on disk'))
+  );
+
+  // Ending B keeps free-roam open with honest prompt and second exit returns to LIB-WEB-01
+  let stateB = createInitialGameState('admin');
+  stateB = runCmds(stateB, [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'sudo cat /root/fsociety/readme.txt',
+    'ecorp#2015!cs30',
+    'exit',
+  ]).state;
+  assert.equal(stateB.ending, 'B');
+  assert.equal(stateB.activeServer, 'BKUW300PS345672');
+  assert.ok(
+    stateB.terminalLines.some((l) => l.text.includes('Free-roam session kept open on CS30'))
+  );
+  const backToLib = runCmds(stateB, ['exit']).state;
+  assert.equal(backToLib.activeServer, 'LIB-WEB-01');
+});
+
+test('grep without -E supports basic regex, pipes survive prompts, su stack unwinds, and tinsel completes', () => {
+  const base = createInitialGameState('admin');
+
+  // Default grep supports ^ and $ anchors while -F stays literal
+  const grepRes = runCmds(base, [
+    'cat /etc/hosts | grep ^10\\.30',
+    'cat /etc/hosts | grep -F ^10.30',
+  ]).state;
+  const grepOut = grepRes.terminalLines.map((l) => l.text);
+  assert.ok(grepOut.some((l) => l.includes('10.30.14.30')));
+
+  // Sudo pipeline preserves pipe tail after password prompt
+  const sudoPipe = runCmds(base, [
+    'sudo cat /opt/library/ecorp_relay.cred | grep SSH_USER',
+    'wcpl-legacy',
+  ]).state;
+  assert.equal(sudoPipe.terminalLines[sudoPipe.terminalLines.length - 1]?.text, 'SSH_USER=e_maint');
+
+  // whatisit-confirm pipeline preserves pipe tail after y
+  const whatisitPipe = runCmds(base, [
+    'su gspvk',
+    '8008513377',
+    'cat whatisit.txt | grep ^tinsel',
+    'y',
+  ]).state;
+  assert.ok(
+    whatisitPipe.terminalLines[whatisitPipe.terminalLines.length - 1]?.text.startsWith('tinsel [')
+  );
+
+  // Nested su stack unwinds cleanly: library-admin -> gspvk -> root -> exit -> gspvk -> exit -> library-admin
+  let stacked = runCmds(base, ['su gspvk', '8008513377', 'su root', 'ecorp-root-lib01']).state;
+  assert.equal(stacked.activeUser, 'root');
+  stacked = runCmds(stacked, ['exit']).state;
+  assert.equal(stacked.activeUser, 'gspvk');
+  stacked = runCmds(stacked, ['exit']).state;
+  assert.equal(stacked.activeUser, 'library-admin');
+
+  // Direct ssh root@10.30.14.30 works with root password and single exit returns to LIB-WEB-01
+  let directRoot = runCmds(base, ['ssh root@10.30.14.30', 'cs30-root-override']).state;
+  assert.equal(directRoot.activeServer, 'BKUW300PS345672');
+  assert.equal(directRoot.activeUser, 'root');
+  directRoot = runCmds(directRoot, ['exit']).state;
+  assert.equal(directRoot.activeServer, 'LIB-WEB-01');
+
+  // >/dev/null stripping and tinsel Tab completion
+  const nullRedirect = runCmds(base, ['ls /opt/library >/dev/null']).state;
+  assert.ok(!nullRedirect.terminalLines.some((l) => l.kind === 'error'));
+  assert.equal(resolveTabCompletion(base, 'tinsel cy'), 'tinsel cyan ');
+
+  // Lore consistency: PostgreSQL notes, 2015 incident logs, 10.30.0.1 auth.log, no PermitRootLogin=no
+  const notes = getNodeDirect(base.filesystems['LIB-WEB-01'], '/srv/www/admin/notes.txt');
+  assert.ok(notes?.content?.includes('PostgreSQL dump'));
+  const auth = getNodeDirect(base.filesystems['LIB-WEB-01'], '/var/log/auth.log');
+  assert.ok(auth?.content?.includes('from 10.30.0.1'));
+  assert.equal(base.services.BKUW300PS345672['sshd.service']?.execStart, '/usr/sbin/sshd -D');
+});
+
+test('pass-2 fixes: 2015 iptables-save, EST chronology, 6-digit counter, tinsel achievement, grep/pipe/history, tab completion, cancel, and hashes', () => {
+  const base = createInitialGameState('admin');
+
+  // 1. LIB-WEB-01 iptables-save uses 2015 stamp
+  const ipt = runCmds(base, ['iptables-save -t filter']).state;
+  const iptOut = ipt.terminalLines
+    .slice(base.terminalLines.length)
+    .map((l) => l.text)
+    .join('\n');
+  assert.ok(iptOut.includes('Tue Nov 17 02:14:15 2015'));
+  assert.ok(!iptOut.includes('2009'));
+
+  // 2. Chronology: LIB-WEB-01 warns at 02:16:12 (after CS30 02:16:04) and uses EST everywhere
+  const syncLog = getNodeDirect(base.filesystems['LIB-WEB-01'], '/var/log/wcpl-sync.log');
+  assert.ok(syncLog?.content?.includes('[02:16:12] WARNING: anomalous root directory activity'));
+  const libSyslog = getNodeDirect(base.filesystems['LIB-WEB-01'], '/var/log/syslog');
+  assert.ok(libSyslog?.content?.includes('02:16:12 LIB-WEB-01 wcpl-sync[1880]: WARNING:'));
+  const pgLog = getNodeDirect(base.filesystems['LIB-WEB-01'], '/var/log/postgresql/postgresql-8.3-main.log');
+  assert.ok(pgLog?.content?.includes(' EST '));
+  assert.ok(!pgLog?.content?.includes(' UTC '));
+  assert.equal(base.services['LIB-WEB-01']['library-backup.service']?.logs[2]?.timestamp, 'Nov 17 02:16:12');
+  assert.ok(base.services.BKUW300PS345672['sshd.service']?.startedAt.endsWith(' EST'));
+  assert.equal(getNodeDirect(base.filesystems['LIB-WEB-01'], '/etc/systemd')?.modifiedAt, '2015-11-17 02:10');
+  assert.equal(getNodeDirect(base.filesystems['LIB-WEB-01'], '/etc/systemd/system')?.modifiedAt, '2015-11-17 02:10');
+
+  // 3. Holiday Spirit requires snow + lights + tinsel
+  let festive = runCmds(base, ['snow', 'lights']).state;
+  assert.ok(!festive.unlockedAchievements.includes('ach-holiday-spirit'));
+  festive = runCmds(festive, ['tinsel']).state;
+  assert.ok(festive.unlockedAchievements.includes('ach-holiday-spirit'));
+
+  // 4. Visitor counter stays 6 digits across all endings
+  for (const ending of ['A', 'B', 'C', 'D'] as const) {
+    assert.equal(getDeterministicVisitorCounter(48219, { ...base, ending }).display.length, 6);
+  }
+
+  // 6. Piped grep supports long flags and --; wc -c counts UTF-8 bytes
+  const pipedGrep = processTerminalInput(
+    base,
+    'cat /home/library-admin/README_MAINT.txt | grep --ignore-case --line-number -- hosting'
+  );
+  assert.equal(
+    pipedGrep.nextState.terminalLines.at(-1)?.text,
+    '1:WASHINGTON COUNTY PUBLIC LIBRARY — HOSTING HANDOFF NOTE'
+  );
+  const gspvk = runCmds(base, ['su gspvk', '8008513377']).state;
+  // 5. grep --ignore-case does not falsely trigger whatisit-confirm when pattern is whatisit.txt
+  const grepLong = processTerminalInput(gspvk, 'grep --ignore-case whatisit.txt /etc/hosts');
+  assert.equal(grepLong.nextState.pendingPrompt, null);
+  const utf8Wc = runCmds(gspvk, ['cat /home/gspvk/whatisit.txt | grep спать | wc -c', 'y']).state;
+  assert.equal(utf8Wc.terminalLines.at(-1)?.text, '25');
+
+  // 7. Piped soundpad easter eggs preserve playSoundpad / playSoundpadFile
+  const pipedRandomSound = processTerminalInput(base, 'autism | cat');
+  assert.equal(pipedRandomSound.playSoundpad, true);
+  const pipedFixedSound = processTerminalInput(base, 'walter | cat');
+  assert.ok(Boolean(pipedFixedSound.playSoundpadFile));
+
+  // 8. !! is NOT expanded inside single or double quotes
+  const afterPwd = runCmds(base, ['pwd']).state;
+  const quotedBang = processTerminalInput(afterPwd, 'grep "!!" /etc/hosts');
+  assert.equal(quotedBang.nextState.terminalLines.at(-1)?.commandText, 'grep "!!" /etc/hosts');
+  const unquotedBang = processTerminalInput(afterPwd, '!!');
+  assert.equal(unquotedBang.nextState.terminalLines.at(-1)?.text, '/home/library-admin');
+
+  // 9. SSHTOCS30 saves return user and resets CS30 user stack
+  const cheatCs30 = processTerminalInput(gspvk, 'SSHTOCS30').nextState;
+  assert.equal(cheatCs30.activeServer, 'BKUW300PS345672');
+  assert.deepEqual(cheatCs30.userStackByServer?.BKUW300PS345672, []);
+  const backToLib = processTerminalInput(cheatCs30, 'exit').nextState;
+  assert.equal(backToLib.activeServer, 'LIB-WEB-01');
+  assert.equal(backToLib.activeUser, 'gspvk');
+
+  // 10. Tab completion: sudo -u, su, ssh
+  assert.equal(resolveTabCompletion(base, 'sudo -u gs'), 'sudo -u gspvk ');
+  assert.equal(resolveTabCompletion(base, 'sudo -u li'), 'sudo -u library-admin ');
+  assert.equal(resolveTabCompletion(base, 'sudo -u '), null);
+  assert.equal(resolveTabCompletion(base, 'su ro'), 'su root ');
+  assert.equal(resolveTabCompletion(base, 'ssh e_maint@10.30'), 'ssh e_maint@10.30.14.30 ');
+  assert.equal(resolveTabCompletion(base, 'ssh BKU'), 'ssh BKUW300PS345672 ');
+
+  // 11. cancelTerminalInput clears pendingPrompt and appends ^C
+  const askingPass = processTerminalInput(base, 'su gspvk').nextState;
+  assert.ok(askingPass.pendingPrompt);
+  const cancelled = cancelTerminalInput(askingPass, '');
+  assert.equal(cancelled.pendingPrompt, null);
+  assert.ok(cancelled.terminalLines.at(-1)?.text.includes('^C'));
+
+  // 12. Hash routing whitelists quotes/catalog/news/contact/site-map without 404
+  for (const sec of ['quotes', 'catalog', 'news', 'contact', 'site-map'] as const) {
+    assert.equal(detectHashSection(`#/${sec}`), sec);
+    assert.equal(detectNotFoundPath('/', `#/${sec}`, 'example.com'), null);
+  }
+});
+
+test('pass-3 fixes: echo command, SSH cwd reset, EST diagnostics/systemd, tail +N, piped grep -l/-r, and help docs', () => {
+  const base = createInitialGameState('admin');
+
+  // 1. echo, echo -e, echo -n, echo "!!", echo with pipes, and which echo
+  const echoed = runCmds(base, ['echo hello world']).state;
+  assert.equal(echoed.terminalLines.at(-1)?.text, 'hello world');
+  const quotedBang = processTerminalInput(echoed, 'echo "!!"');
+  assert.equal(quotedBang.nextState.terminalLines.at(-1)?.text, '!!');
+  const echoEsc = processTerminalInput(base, 'echo -e "Alpha\\nBETA" | grep -in beta');
+  assert.equal(echoEsc.nextState.terminalLines.at(-1)?.text, '2:BETA');
+  const echoSilent = processTerminalInput(base, 'echo -n');
+  assert.equal(echoSilent.nextState.terminalLines.length, base.terminalLines.length + 1);
+  const whichEcho = runCmds(base, ['which echo']).state;
+  assert.equal(whichEcho.terminalLines.at(-1)?.text, '/bin/echo');
+  assert.equal(resolveTabCompletion(base, 'ech'), 'echo ');
+
+  // 2. tail +N in pipe & grep -l / -r in pipe
+  const tailPlus = processTerminalInput(base, 'echo -e "a\\nb\\nc\\nd" | tail +3');
+  assert.deepEqual(
+    tailPlus.nextState.terminalLines.slice(base.terminalLines.length + 1).map((l) => l.text),
+    ['c', 'd']
+  );
+  const grepLMatch = processTerminalInput(base, 'echo -e "alpha\\nbeta" | grep -l beta');
+  assert.equal(grepLMatch.nextState.terminalLines.at(-1)?.text, '(standard input)');
+  const grepLMiss = processTerminalInput(base, 'echo -e "alpha\\nbeta" | grep -l gamma');
+  assert.equal(grepLMiss.nextState.terminalLines.length, base.terminalLines.length + 1);
+  const grepR = processTerminalInput(base, 'echo hello | grep -r hello');
+  assert.equal(grepR.nextState.terminalLines.at(-1)?.kind, 'error');
+  assert.ok(grepR.nextState.terminalLines.at(-1)?.text.includes('-r is not supported'));
+
+  // 3. SSH re-login resets cwdByServer[targetId] to target user's homeDir
+  let sshState = runCmds(base, ['ssh root@10.30.14.30', 'cs30-root-override', 'cd /root/fsociety']).state;
+  assert.equal(sshState.cwdByServer.BKUW300PS345672, '/root/fsociety');
+  sshState = runCmds(sshState, ['exit']).state;
+  assert.equal(sshState.activeServer, 'LIB-WEB-01');
+  sshState = runCmds(sshState, ['ssh e_maint@10.30.14.30', 'ecorp#2015!cs30']).state;
+  assert.equal(sshState.activeServer, 'BKUW300PS345672');
+  assert.equal(sshState.activeUser, 'e_maint');
+  assert.equal(sshState.cwdByServer.BKUW300PS345672, '/home/e_maint');
+
+  // 4. EST timestamps in dmesg, tail -f postgres, and systemd restart
+  const dmesgOut = runCmds(base, ['dmesg']).state.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(dmesgOut.includes('02:16 EST'));
+  assert.ok(!dmesgOut.includes('02:16 UTC'));
+  const pgLive = sampleTailFollowLine(base, '/var/log/postgresql/postgresql-8.3-main.log', 0);
+  assert.ok(pgLive?.includes(' EST '));
+  assert.ok(!pgLive?.includes(' UTC '));
+  const restarted = runCmds(base, ['sudo systemctl restart nginx', 'ecorp-lib-2009']).state;
+  const nginxStartedAt = restarted.services['LIB-WEB-01']['nginx.service']?.startedAt ?? '';
+  assert.ok(nginxStartedAt.endsWith(' EST'));
+
+  // 5. help docs mention echo and grep long flags
+  const helpEcho = runCmds(base, ['help echo']).state.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(helpEcho.includes('echo [-neE]'));
+  const helpGrep = runCmds(base, ['help grep']).state.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(helpGrep.includes('--ignore-case'));
+  assert.ok(helpGrep.includes('--line-number'));
+});
+
+test('pass-4 fixes: loopback/SSH/pipes/history/sudo/firewall/diagnostics/toasts/help', () => {
+  const base = createInitialGameState('admin');
+
+  // 1. ip addr formatting for lo and tun0
+  const ipOut = runCmds(base, ['ip addr']).state.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(ipOut.includes('<LOOPBACK,UP,LOWER_UP>'));
+  assert.ok(ipOut.includes('scope host lo'));
+  assert.ok(ipOut.includes('<POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP>'));
+
+  // 2. ssh unknown host fails before prompt; empty user rejected; flags supported; localhost resolves to active server
+  const badHost = processTerminalInput(base, 'ssh e_maint@does-not-exist.local');
+  assert.equal(badHost.nextState.pendingPrompt, null);
+  assert.equal(badHost.nextState.terminalLines.at(-1)?.kind, 'error');
+  assert.ok(badHost.nextState.terminalLines.at(-1)?.text.includes('Could not resolve hostname'));
+
+  const emptyUser = processTerminalInput(base, 'ssh @10.30.14.30');
+  assert.equal(emptyUser.nextState.pendingPrompt, null);
+  assert.ok(emptyUser.nextState.terminalLines.at(-1)?.text.includes('missing username'));
+
+  const sshFlags = processTerminalInput(base, 'ssh -p 22 -l e_maint 10.30.14.30');
+  assert.equal(sshFlags.nextState.pendingPrompt?.type, 'ssh-password');
+  assert.equal(sshFlags.nextState.pendingPrompt?.targetUser, 'e_maint');
+
+  const localLibSsh = runCmds(base, ['ssh gspvk@localhost', '8008513377']).state;
+  assert.equal(localLibSsh.activeServer, 'LIB-WEB-01');
+  assert.equal(localLibSsh.activeUser, 'gspvk');
+  assert.ok(!localLibSsh.discoveredClues.includes('ecorp-ssh-connected'));
+
+  // 3. On CS30: traceroute 127.0.0.1 stays local; ssh 127.0.0.1 targets CS30; self-SSH doesn't loop exit
+  const cs30 = runCmds(base, ['ssh e_maint@10.30.14.30', 'ecorp#2015!cs30']).state;
+  assert.ok(cs30.discoveredClues.includes('ecorp-ssh-connected'));
+  const csTraceLocal = runCmds(cs30, ['traceroute 127.0.0.1']).state.terminalLines
+    .slice(cs30.terminalLines.length)
+    .map((l) => l.text)
+    .join('\n');
+  assert.ok(csTraceLocal.includes('localhost (127.0.0.1)'));
+  assert.ok(!csTraceLocal.includes('10.12.4.18'));
+
+  const csWrongLocal = runCmds(cs30, ['ssh root@127.0.0.1', 'ecorp-root-lib01']).state;
+  assert.equal(csWrongLocal.activeServer, 'BKUW300PS345672');
+  assert.equal(csWrongLocal.terminalLines.at(-1)?.kind, 'error');
+
+  const csSelfSsh = runCmds(cs30, ['ssh root@127.0.0.1', 'cs30-root-override']).state;
+  assert.equal(csSelfSsh.activeServer, 'BKUW300PS345672');
+  assert.equal(csSelfSsh.activeUser, 'root');
+  const exitAfterSelf = processTerminalInput(csSelfSsh, 'exit').nextState;
+  assert.equal(exitAfterSelf.activeServer, 'LIB-WEB-01');
+  assert.equal(exitAfterSelf.activeUser, 'library-admin');
+
+  // 4. SSH back to LIB-WEB-01 from CS30 returns to CS30 on exit instead of closing VNC
+  const backToLib = runCmds(cs30, ['ssh library-admin@10.12.4.18', 'wcpl-legacy']).state;
+  assert.equal(backToLib.activeServer, 'LIB-WEB-01');
+  const returnedToCs = processTerminalInput(backToLib, 'exit');
+  assert.equal(returnedToCs.closeConsole, undefined);
+  assert.equal(returnedToCs.nextState.activeServer, 'BKUW300PS345672');
+  assert.equal(returnedToCs.nextState.activeUser, 'e_maint');
+
+  // 5. Pipe stderr isolation & sort/uniq flags
+  const pipeErr = processTerminalInput(base, 'cat /nope | wc -l');
+  const pipeErrAdded = pipeErr.nextState.terminalLines.slice(base.terminalLines.length + 1);
+  assert.equal(pipeErrAdded[0]?.kind, 'error');
+  assert.equal(pipeErrAdded[1]?.text, '0');
+
+  const uniqCombined = processTerminalInput(
+    base,
+    'echo -e "beta\\nAlpha\\nalpha\\nbeta" | sort -f | uniq -ic'
+  );
+  const uniqLines = uniqCombined.nextState.terminalLines
+    .slice(base.terminalLines.length + 1)
+    .map((l) => l.text.trim());
+  assert.deepEqual(uniqLines, ['2 Alpha', '2 beta']);
+
+  // 6. !! failure is not recorded in history; !!|grep works; \!! stays literal
+  const emptyBang = processTerminalInput(base, '!!').nextState;
+  assert.deepEqual(emptyBang.commandHistory, []);
+  const afterEcho = runCmds(base, ['echo -e "one\\ntwo"']).state;
+  const bangPipe = processTerminalInput(afterEcho, '!!|grep two');
+  assert.equal(bangPipe.nextState.terminalLines.at(-1)?.text, 'two');
+  const escapedBang = processTerminalInput(afterEcho, 'echo \\!!');
+  assert.equal(escapedBang.nextState.terminalLines.at(-1)?.text, '!!');
+
+  // 7. sudo -u empty arg errors cleanly; sudo -u gspvk -i unlocks ach-root-gspvk
+  const emptySudoUser = processTerminalInput(base, 'sudo -u').nextState;
+  assert.equal(emptySudoUser.pendingPrompt, null);
+  assert.equal(emptySudoUser.terminalLines.at(-1)?.kind, 'error');
+  assert.ok(emptySudoUser.terminalLines.at(-1)?.text.includes("requires an argument"));
+  const sudoGspvk = runCmds(base, ['sudo -u gspvk -i', 'wcpl-legacy']).state;
+  assert.equal(sudoGspvk.activeUser, 'gspvk');
+  assert.ok(sudoGspvk.unlockedAchievements.includes('ach-root-gspvk'));
+
+  // 8. Firewall: CS30 allows PG 5432 from 10.30.0.18, DROP policy counters are 0, iptables-save --help works
+  const csFw = runCmds(cs30, ['iptables -S', 'iptables -L -v', 'iptables-save --help']).state;
+  const csFwOut = stripAnsi(csFw.terminalLines.slice(cs30.terminalLines.length).map((l) => l.text).join('\n'));
+  assert.ok(csFwOut.includes('-A INPUT -s 10.30.0.18/32 -p tcp -m tcp --dport 5432 -j ACCEPT'));
+  assert.ok(csFwOut.includes('Chain INPUT (policy DROP 0 packets, 0 bytes)'));
+  assert.ok(csFwOut.includes('Usage: iptables-save'));
+
+  // 9. Diagnostics: audit epoch EST, pg_xlog, ecorp-agent PID 3914, CS30 standby 10.30.14.31, lsof sshd gated, pstree PID
+  const csDiag = runCmds(cs30, ['dmesg', 'lsof', 'pstree -p']).state;
+  const csDiagOut = csDiag.terminalLines.slice(cs30.terminalLines.length).map((l) => l.text).join('\n');
+  assert.ok(csDiagOut.includes('audit(1447744566.102:2)'));
+  assert.ok(csDiagOut.includes('/var/lib/postgresql/9.4/main/pg_xlog/'));
+  assert.ok(csDiagOut.includes('sshd(3890)'));
+  const csSyslogLive = sampleTailFollowLine(cs30, '/var/log/syslog', 1);
+  assert.ok(csSyslogLive?.includes('ecorp-agent[3914]'));
+  const csPgLive = sampleTailFollowLine(cs30, '/var/log/postgresql/postgresql-9.4-main.log', 1);
+  assert.ok(csPgLive?.includes('10.30.14.31:5432'));
+
+  const libSshStopped = runCmds(base, ['sudo systemctl stop ssh', 'wcpl-legacy', 'lsof']).state;
+  const lsofStopped = libSshStopped.terminalLines
+    .slice(libSshStopped.terminalLines.findIndex((l) => l.commandText === 'lsof'))
+    .map((l) => l.text)
+    .join('\n');
+  assert.ok(!lsofStopped.includes('sshd'));
+
+  // 10. applyEnding keeps existing activeToastId queued instead of dropping it
+  const withToast = { ...cs30, activeToastId: 'ach-network-enjoyer' };
+  const ended = applyEnding(withToast, 'B');
+  assert.equal(ended.activeToastId, 'ach-leave-me-here');
+  assert.ok(ended.pendingToastIds.includes('ach-network-enjoyer'));
+
+  // 11. Data chronology & help text
+  assert.equal(getNodeDirect(base.filesystems['LIB-WEB-01'], '/var/log/auth.log')?.modifiedAt, '2015-11-17 02:19');
+  assert.equal(base.services.BKUW300PS345672['fsociety-monitor.service']?.startedAt, '2015-11-17 02:16:06 EST');
+  const helpOut = runCmds(base, ['help']).state.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(helpOut.includes('sort / uniq'));
+});
+
+test('pass-5 fixes: cron timeline, copyNode guards, ping hosts, flag parsing, UTF-8 sizes, tab completion, cd -, and standalone sort/uniq', () => {
+  const base = createInitialGameState();
+
+  // 1. Cron timeline aligned at 02:16:00 across auth.log, cron.service, crontab, dmesg
+  const authLog = getNodeDirect(base.filesystems['LIB-WEB-01'], '/var/log/auth.log');
+  assert.ok(authLog?.content?.includes('Nov 17 02:16:00 LIB-WEB-01 cron[1901]'));
+  assert.ok(!authLog?.content?.includes('02:18:55'));
+  assert.equal(base.services['LIB-WEB-01']['cron.service']?.logs.length, 1);
+  assert.equal(base.services['LIB-WEB-01']['cron.service']?.logs[0]?.timestamp, 'Nov 17 02:16:00');
+  const crontabOut = runCmds(base, ['crontab -l']).state.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(crontabOut.includes('16 2 * * * /usr/local/bin/wcpl-sync'));
+
+  // 2. copyNode guards: block self-copy and overwriting dir with file
+  const cs30 = runCmds(base, ['SSHTOCS30']).state;
+  const selfCopy = runCmds(cs30, ['sudo cp -r /root/fsociety /root/fsociety', 'ecorp#2015!cs30']).state;
+  const selfCopyOut = selfCopy.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(selfCopyOut.includes('cannot copy a directory'));
+  const fileOverDir = runCmds(cs30, ['mkdir -p /tmp/targetdir/notes', 'touch /tmp/notes', 'cp /tmp/notes /tmp/targetdir']).state;
+  const fileOverDirOut = fileOverDir.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(fileOverDirOut.includes('cannot overwrite directory'));
+
+  // 3. ping resolves internal hosts/IPs and rejects extra operands
+  for (const host of ['cs30.ecorp.internal', '10.12.4.18', 'lib-web-01', 'lib-web-01.wcpl.local', '10.30.0.1', 'ecorp-gw-wcpl.internal', '10.30.0.18']) {
+    const res = resolvePingTarget(host);
+    assert.equal(res.ok, true, `Expected ping to resolve ${host}`);
+  }
+  const pingExtra = runCmds(base, ['ping -c 1 localhost extra']).state.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(pingExtra.includes("unexpected operand 'extra'"));
+
+  // 4. mkdir / touch / chmod / apt-get / whois / ssh flag handling
+  const flagState = runCmds(base, [
+    'mkdir -v /home/library-admin/gooddir',
+    'mkdir -z /home/library-admin/baddir',
+    'touch -c /home/library-admin/touched',
+    'touch -z /home/library-admin/badfile',
+    'chmod -R 755 /home/library-admin/gooddir',
+    'chmod -z 644 /home/library-admin/touched',
+    'apt-get reinstall nonexistentpkg',
+    'apt-get --help',
+    'whois -z example.com',
+  ]).state;
+  assert.ok(getNodeDirect(flagState.filesystems['LIB-WEB-01'], '/home/library-admin/gooddir'));
+  assert.equal(getNodeDirect(flagState.filesystems['LIB-WEB-01'], '/home/library-admin/-v'), null);
+  assert.equal(getNodeDirect(flagState.filesystems['LIB-WEB-01'], '/home/library-admin/-c'), null);
+  const flagOut = flagState.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(flagOut.includes("mkdir: invalid option -- 'z'"));
+  assert.ok(flagOut.includes("touch: invalid option -- 'z'"));
+  assert.ok(flagOut.includes("chmod: invalid option -- 'z'"));
+  assert.ok(flagOut.includes('Unable to locate package nonexistentpkg'));
+  assert.ok(flagOut.includes('Usage: apt-get'));
+  assert.ok(flagOut.includes("whois: invalid option -- 'z'"));
+
+  // ssh accepts attached -c and -J flags
+  const sshFlag = processTerminalInput(base, 'ssh -caes256-ctr -Jjump e_maint@10.30.14.30');
+  assert.equal(sshFlag.nextState.pendingPrompt?.type, 'ssh-password');
+
+  // 5. UTF-8 byte sizes consistent across ls -l, stat, wc -c, and wc -m differs on Cyrillic
+  const utf8Setup = saveNanoFile(base, '/home/library-admin/cyr.txt', 'привет', 'library-admin');
+  assert.equal(utf8Setup.ok, true);
+  if (utf8Setup.ok) {
+    const outState = runCmds(utf8Setup.nextState, ['wc -c /home/library-admin/cyr.txt', 'wc -m /home/library-admin/cyr.txt', 'stat -c "%s" /home/library-admin/cyr.txt', 'ls -l /home/library-admin/cyr.txt', 'head -c 4 /home/library-admin/cyr.txt']).state;
+    const out = outState.terminalLines.map((l) => l.text).join('\n');
+    assert.ok(out.includes('12 /home/library-admin/cyr.txt'));
+    assert.ok(out.includes('6 /home/library-admin/cyr.txt'));
+    assert.ok(out.split('\n').some((line) => line.trim() === '12'));
+    assert.ok(out.includes('   12 '));
+    assert.ok(out.includes('пр'));
+  }
+
+  // 6. tabComplete: ssh after valued flags, quoted pipes, standalone sort/uniq
+  assert.equal(resolveTabCompletion(base, 'ssh -p 22 cs30.e'), 'ssh -p 22 cs30.ecorp.internal ');
+  assert.equal(resolveTabCompletion(base, 'ssh -l e_maint 10.30.'), 'ssh -l e_maint 10.30.14.30 ');
+  assert.equal(resolveTabCompletion(base, 'grep "a|b" /etc/hos'), 'grep "a|b" /etc/host');
+  assert.equal(resolveTabCompletion(base, 'grep "a|b" /etc/hosts'), 'grep "a|b" /etc/hosts ');
+  assert.equal(resolveTabCompletion(base, 'sor'), 'sort ');
+  assert.equal(resolveTabCompletion(base, 'uni'), 'uniq ');
+
+  // 7. cd - swaps back and forth
+  const cdState = runCmds(base, ['cd /var/log', 'cd /etc', 'cd -']).state;
+  assert.equal(cdState.cwdByServer['LIB-WEB-01'], '/var/log');
+  assert.equal(cdState.oldCwdByServer?.['LIB-WEB-01'], '/etc');
+
+  // 8. Standalone sort and uniq on files, plus multi-segment glob
+  const sortSetup = saveNanoFile(base, '/home/library-admin/list.txt', 'beta\nalpha\nalpha\ngamma\n', 'library-admin');
+  assert.equal(sortSetup.ok, true);
+  if (sortSetup.ok) {
+    const suOut = runCmds(sortSetup.nextState, ['sort /home/library-admin/list.txt', 'uniq -c /home/library-admin/list.txt', 'wc -l /var/*/auth.log']).state.terminalLines.map((l) => l.text).join('\n');
+    assert.ok(suOut.includes('alpha\nalpha\nbeta\ngamma'));
+    assert.ok(suOut.includes('2 alpha'));
+    assert.ok(suOut.includes('/var/log/auth.log'));
+  }
+
+  // 9. Second fsociety mirror reports the newly copied directory
+  const cpTwo = runCmds(cs30, [
+    'sudo mkdir -p /home/e_maint/v1 /home/e_maint/v2',
+    'ecorp#2015!cs30',
+    'sudo cp -r /root/fsociety/* /home/e_maint/v1/',
+    'sudo cp -r /root/fsociety/* /home/e_maint/v2/',
+  ]).state;
+  const cpTwoOut = cpTwo.terminalLines.map((l) => l.text).join('\n');
+  assert.ok(cpTwoOut.includes('archived at /home/e_maint/v2.'));
+});
+
+test('pass-6 progression fixes: SSH loop/stack, custom backup keepsake notes, ps ax and ps | grep root', () => {
+  // 1. SSH loop: LIB -> CS30 -> sudo su -> LIB -> CS30 -> exit -> exit must close VNC, not return to root@CS30
+  let loopState = runCmds(createInitialGameState('admin'), [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+    'sudo su',
+    'ecorp#2015!cs30',
+    'ssh library-admin@10.12.4.18',
+    'wcpl-legacy',
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+  ]).state;
+  assert.equal(loopState.activeServer, 'BKUW300PS345672');
+  assert.equal(loopState.activeUser, 'e_maint');
+  assert.equal(loopState.sshReturnByServer?.['LIB-WEB-01'], undefined);
+  loopState = runCmds(loopState, ['exit']).state;
+  assert.equal(loopState.activeServer, 'LIB-WEB-01');
+  assert.equal(loopState.activeUser, 'library-admin');
+  const closedLoop = processTerminalInput(loopState, 'exit');
+  assert.equal(closedLoop.closeConsole, true);
+
+  // 2. Same-server SSH preserves su stack
+  let sameState = runCmds(createInitialGameState('admin'), [
+    'su gspvk',
+    '8008513377',
+    'ssh library-admin@127.0.0.1',
+    'wcpl-legacy',
+  ]).state;
+  assert.equal(sameState.activeUser, 'library-admin');
+  sameState = runCmds(sameState, ['exit']).state;
+  assert.equal(sameState.activeUser, 'gspvk');
+  sameState = runCmds(sameState, ['exit']).state;
+  assert.equal(sameState.activeUser, 'library-admin');
+  assert.equal(processTerminalInput(sameState, 'exit').closeConsole, true);
+
+  // 3. Keepsake note works in custom backup folder, parent folder of cp -r, edited readme copy, and ignores stock files
+  const csBase = runCmds(createInitialGameState('admin'), [
+    'ssh e_maint@10.30.14.30',
+    'ecorp#2015!cs30',
+  ]).state;
+
+  // 3a. Custom dir /tmp/stash with extra note
+  let customBackup = runCmds(csBase, [
+    'mkdir -p /tmp/stash',
+    'sudo cp /root/fsociety/* /tmp/stash/',
+    'ecorp#2015!cs30',
+  ]).state;
+  assert.equal(getVaultKeepsakeNoteInfo(customBackup.filesystems.BKUW300PS345672), null);
+  const customNote = saveNanoFile(customBackup, '/tmp/stash/note.txt', 'Hidden in tmp.', 'e_maint');
+  assert.equal(customNote.ok, true);
+  if (customNote.ok) customBackup = customNote.nextState;
+  assert.deepEqual(getVaultKeepsakeNoteInfo(customBackup.filesystems.BKUW300PS345672), {
+    note: 'Hidden in tmp.',
+    path: '/tmp/stash/note.txt',
+  });
+
+  // 3b. cp -r /root/fsociety ~/mybox/ + note in ~/mybox/letter.txt
+  let parentNoteBackup = runCmds(csBase, [
+    'mkdir -p /home/e_maint/mybox',
+    'sudo cp -r /root/fsociety /home/e_maint/mybox/',
+    'ecorp#2015!cs30',
+  ]).state;
+  const savedParent = saveNanoFile(
+    parentNoteBackup,
+    '/home/e_maint/mybox/letter.txt',
+    'Beside the mirrored folder.',
+    'e_maint'
+  );
+  assert.equal(savedParent.ok, true);
+  if (savedParent.ok) parentNoteBackup = savedParent.nextState;
+  assert.deepEqual(getVaultKeepsakeNoteInfo(parentNoteBackup.filesystems.BKUW300PS345672), {
+    note: 'Beside the mirrored folder.',
+    path: '/home/e_maint/mybox/letter.txt',
+  });
+
+  // 3c. Copying into /home/e_maint/ directly ignores stock MAINT_NOTE.txt
+  const homeCopy = runCmds(csBase, [
+    'sudo cp /root/fsociety/* /home/e_maint/',
+    'ecorp#2015!cs30',
+  ]).state;
+  assert.equal(getVaultKeepsakeNote(homeCopy.filesystems.BKUW300PS345672), null);
+
+  // 3d. Edited readme.txt inside custom backup directory
+  let editedReadmeBackup = runCmds(csBase, [
+    'mkdir -p /tmp/keep',
+    'sudo cp /root/fsociety/* /tmp/keep/',
+    'ecorp#2015!cs30',
+  ]).state;
+  const editedReadme = saveNanoFile(
+    editedReadmeBackup,
+    '/tmp/keep/readme.txt',
+    'LEAVE ME HERE\nRemember the 5th.',
+    'root'
+  );
+  assert.equal(editedReadme.ok, true);
+  if (editedReadme.ok) editedReadmeBackup = editedReadme.nextState;
+  assert.deepEqual(getVaultKeepsakeNoteInfo(editedReadmeBackup.filesystems.BKUW300PS345672), {
+    note: 'LEAVE ME HERE Remember the 5th.',
+    path: '/tmp/keep/readme.txt',
+  });
+
+  // 3e. Fallback to ~/vault/note.txt even when backup lives in /tmp/elsewhere
+  let fallbackBackup = runCmds(csBase, [
+    'mkdir -p /tmp/elsewhere',
+    'sudo cp /root/fsociety/* /tmp/elsewhere/',
+    'ecorp#2015!cs30',
+  ]).state;
+  const fallbackNote = saveNanoFile(
+    fallbackBackup,
+    '/home/e_maint/vault/note.txt',
+    'Kept in vault anyway.',
+    'e_maint'
+  );
+  assert.equal(fallbackNote.ok, true);
+  if (fallbackNote.ok) fallbackBackup = fallbackNote.nextState;
+  assert.deepEqual(getVaultKeepsakeNoteInfo(fallbackBackup.filesystems.BKUW300PS345672), {
+    note: 'Kept in vault anyway.',
+    path: '/home/e_maint/vault/note.txt',
+  });
+
+  // 4. ps ax and ps | grep root record elliot-ps-root on CS30
+  const psAx = runCmds(csBase, ['ps ax']).state;
+  assert.ok(psAx.discoveredClues.includes('elliot-ps-root'));
+  assert.ok(psAx.terminalLines.some((l) => l.text.includes('root')));
+
+  const psPipe = runCmds(csBase, ['ps | grep root']).state;
+  assert.ok(psPipe.discoveredClues.includes('elliot-ps-root'));
+});
+
+test('/dev/null and 2>&1 redirections suppress and merge streams properly', () => {
+  // 1. Quote-aware parser checks
+  const quoted = parseCommand('echo "2>/dev/null"');
+  assert.ok(quoted);
+  assert.deepEqual(quoted.args, ['2>/dev/null']);
+  assert.equal(quoted.suppressStderr, undefined);
+
+  const errRedirect = parseCommand('find / -name "*.cred" 2>/dev/null');
+  assert.ok(errRedirect);
+  assert.equal(errRedirect.suppressStderr, true);
+  assert.equal(errRedirect.suppressStdout, undefined);
+
+  const bothRedirect = parseCommand('cat /etc/passwd >/dev/null 2>&1');
+  assert.ok(bothRedirect);
+  assert.equal(bothRedirect.suppressStdout, true);
+  assert.equal(bothRedirect.suppressStderr, true);
+
+  // 2. find / -name "*.cred" 2>/dev/null suppresses Permission denied errors while keeping stdout hits
+  let s0 = createInitialGameState();
+  const findNoisy = runCmds(s0, ['find / -name "*.cred"']);
+  const noisyAdded = findNoisy.state.terminalLines.slice(s0.terminalLines.length);
+  assert.ok(noisyAdded.some((l) => l.kind === 'error' && l.text.includes('Permission denied')));
+  assert.ok(noisyAdded.some((l) => l.text.includes('/opt/library/ecorp_relay.cred')));
+
+  const findClean = runCmds(s0, ['find / -name "*.cred" 2>/dev/null']);
+  const cleanAdded = findClean.state.terminalLines.slice(s0.terminalLines.length);
+  assert.equal(
+    cleanAdded.some((l) => l.kind === 'error' || l.text.includes('Permission denied')),
+    false
+  );
+  assert.ok(cleanAdded.some((l) => l.text.includes('/opt/library/ecorp_relay.cred')));
+
+  // 3. >/dev/null suppresses stdout; &>/dev/null suppresses both stdout and stderr
+  const echoNull = runCmds(s0, ['echo hidden_text >/dev/null']);
+  const echoNullAdded = echoNull.state.terminalLines
+    .slice(s0.terminalLines.length)
+    .filter((l) => l.kind !== 'command');
+  assert.equal(echoNullAdded.length, 0);
+
+  const echoQuoted = runCmds(s0, ['echo "2>/dev/null"']);
+  const echoQuotedAdded = echoQuoted.state.terminalLines
+    .slice(s0.terminalLines.length)
+    .filter((l) => l.kind !== 'command');
+  assert.ok(echoQuotedAdded.some((l) => l.kind === 'output' && l.text === '2>/dev/null'));
+
+  const ampNull = runCmds(s0, ['cat /does/not/exist &>/dev/null']);
+  const ampNullAdded = ampNull.state.terminalLines
+    .slice(s0.terminalLines.length)
+    .filter((l) => l.kind !== 'command');
+  assert.equal(ampNullAdded.length, 0);
+
+  // 4. >/dev/null 2>&1 suppresses both; 2>&1 feeds stderr into pipes
+  const bothNull = runCmds(s0, ['cat /does/not/exist >/dev/null 2>&1']);
+  const bothNullAdded = bothNull.state.terminalLines
+    .slice(s0.terminalLines.length)
+    .filter((l) => l.kind !== 'command');
+  assert.equal(bothNullAdded.length, 0);
+
+  const mergePipe = runCmds(s0, ['cat /does/not/exist 2>&1 | grep -i "No such file"']);
+  const mergePipeAdded = mergePipe.state.terminalLines
+    .slice(s0.terminalLines.length)
+    .filter((l) => l.kind !== 'command');
+  assert.ok(mergePipeAdded.some((l) => l.kind === 'output' && l.text.includes('No such file')));
+});
+
+test('shouldResetSnowCycleOnResize ignores height-only or subpixel resizes', () => {
+  assert.equal(shouldResetSnowCycleOnResize(390, 390), false);
+  assert.equal(shouldResetSnowCycleOnResize(390, 391.5), false);
+  assert.equal(shouldResetSnowCycleOnResize(390, 412), true);
+  assert.equal(shouldResetSnowCycleOnResize(1440, 1024), true);
+});
+
+
+

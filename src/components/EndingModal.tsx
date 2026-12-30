@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ACHIEVEMENTS, ALL_ACHIEVEMENTS, ENDINGS } from '../engine/story';
 import { EndingId } from '../engine/types';
 import { ACHIEVEMENT_TITLE_COLOR } from './achievementPalette';
@@ -9,6 +9,7 @@ interface EndingModalProps {
   bonusUnlocked: boolean;
   stealthMonitorSilenced?: boolean;
   vaultNote?: string | null;
+  vaultNotePath?: string | null;
   onContinueExploring: () => void;
   onResetGame: () => void;
 }
@@ -19,14 +20,34 @@ export function EndingModal({
   bonusUnlocked,
   stealthMonitorSilenced = false,
   vaultNote = null,
+  vaultNotePath = null,
   onContinueExploring,
   onResetGame,
 }: EndingModalProps) {
+  const [confirmingReset, setConfirmingReset] = useState(false);
+
+  useEffect(() => {
+    setConfirmingReset(false);
+  }, [ending]);
+
   useEffect(() => {
     if (!ending) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
       const key = event.key.toLowerCase();
+      if (confirmingReset) {
+        if (event.code === 'Escape' || event.code === 'KeyN' || key === 'n' || event.code === 'KeyR' || key === 'r') {
+          event.preventDefault();
+          event.stopPropagation();
+          setConfirmingReset(false);
+        } else if (event.code === 'KeyY' || key === 'y' || event.code === 'Enter') {
+          event.preventDefault();
+          event.stopPropagation();
+          setConfirmingReset(false);
+          onResetGame();
+        }
+        return;
+      }
       const isReturnHotkey = event.code === 'KeyR' || key === 'r';
       const isResetHotkey = event.code === 'KeyE' || key === 'e';
       if (isReturnHotkey) {
@@ -36,12 +57,12 @@ export function EndingModal({
       } else if (isResetHotkey) {
         event.preventDefault();
         event.stopPropagation();
-        onResetGame();
+        setConfirmingReset(true);
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [ending, onContinueExploring, onResetGame]);
+  }, [confirmingReset, ending, onContinueExploring, onResetGame]);
 
   if (!ending) return null;
   const info = ENDINGS[ending];
@@ -93,7 +114,10 @@ export function EndingModal({
 
           {vaultNote && (
             <div className="mt-3 border border-[#000080] bg-[#fcfcfc] px-3 py-2 text-[11px] leading-relaxed text-[#00004d]">
-              <span className="font-bold">Note sealed in the vault copy:</span> “{vaultNote}”
+              <span className="font-bold">
+                {vaultNotePath ? `Note sealed at ${vaultNotePath}:` : 'Note sealed with your backup copy:'}
+              </span>{' '}
+              “{vaultNote}”
             </div>
           )}
 
@@ -116,22 +140,51 @@ export function EndingModal({
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-end gap-3 border-t-2 border-t-[#404040] pt-3">
-            <button
-              type="button"
-              onClick={onContinueExploring}
-              aria-keyshortcuts="R"
-              className="tv-button tv-button-primary"
-            >
-              [<span className="tv-hotkey">R</span>eturn to Terminal]
-            </button>
-            <button
-              type="button"
-              onClick={onResetGame}
-              aria-keyshortcuts="E"
-              className="tv-button tv-button-danger"
-            >
-              [r<span className="tv-hotkey">E</span>set Progress]
-            </button>
+            {confirmingReset ? (
+              <>
+                <span className="mr-auto text-[11px] font-bold text-[#8b0000]">
+                  Erase all progress and start over?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(false)}
+                  aria-keyshortcuts="N"
+                  className="tv-button tv-button-primary"
+                >
+                  [<span className="tv-hotkey">N</span>o, Keep]
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmingReset(false);
+                    onResetGame();
+                  }}
+                  aria-keyshortcuts="Y"
+                  className="tv-button tv-button-danger"
+                >
+                  [<span className="tv-hotkey">Y</span>es, Reset]
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onContinueExploring}
+                  aria-keyshortcuts="R"
+                  className="tv-button tv-button-primary"
+                >
+                  [<span className="tv-hotkey">R</span>eturn to Terminal]
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(true)}
+                  aria-keyshortcuts="E"
+                  className="tv-button tv-button-danger"
+                >
+                  [r<span className="tv-hotkey">E</span>set Progress]
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

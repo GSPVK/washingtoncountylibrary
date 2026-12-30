@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   clampTinselTargetX,
   createShovelerDialogueState,
@@ -16,6 +17,7 @@ import {
   pickNextZoneTinselJobIndex,
   recordTinselToss,
   shouldPauseShovelerTimer,
+  shouldResetSnowCycleOnResize,
   SHOVELER_BUBBLE_DURATION_MS,
   SHOVELER_HELPED_PAUSE_SECONDS,
   SHOVELER_RAGE_QUIT_COOLDOWN_SECONDS,
@@ -23,6 +25,7 @@ import {
 } from '../engine/shovelerDialogue';
 import {
   emitTinselCleaned,
+  getTinselMotionPoints,
   TINSEL_DROPPED_EVENT,
   TINSEL_PICKED_UP_EVENT,
   type TinselDroppedDetail,
@@ -35,6 +38,7 @@ const snowshovelWalkPng = optionalAssets.snowshovelWalkPng;
 
 interface SnowfallOverlayProps {
   active: boolean;
+  paused?: boolean;
 }
 
 // Shared timing: the bottom snowbank fills over this period; shovelers appear at 1.5x.
@@ -96,7 +100,11 @@ function drawSnowGlyph(
 
 interface LedgeDrift {
   el: HTMLElement;
+  /** Viewport-space rect (kept in sync for pointer hit-testing) */
   rect: DOMRect;
+  /** Document-space top-left (used by the scroll-locked shelf canvas) */
+  docLeft: number;
+  docTop: number;
   binSize: number;
   maxHeight: number;
   heights: number[];
@@ -137,9 +145,10 @@ function buildSeededDrift(binCount: number, maxHeight: number, seedOffset: numbe
   return { heights, edgeMask, targets };
 }
 
-export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
+export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps) {
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const fgCanvasRef = useRef<HTMLCanvasElement>(null);
+  const shelfCanvasRef = useRef<HTMLCanvasElement>(null);
   const leftShovelerRef = useRef<HTMLImageElement>(null);
   const rightShovelerRef = useRef<HTMLImageElement>(null);
   const leftBubbleRef = useRef<HTMLDivElement>(null);
@@ -148,6 +157,16 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
   const rightBubbleTextRef = useRef<HTMLSpanElement>(null);
   const leftBubbleTailRef = useRef<HTMLSpanElement>(null);
   const rightBubbleTailRef = useRef<HTMLSpanElement>(null);
+  const pausedRef = useRef<boolean>(paused);
+  const resumeLoopRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const wasPaused = pausedRef.current;
+    pausedRef.current = paused;
+    if (active && wasPaused && !paused) {
+      resumeLoopRef.current?.();
+    }
+  }, [active, paused]);
 
   useEffect(() => {
     if (!active) return;
@@ -378,6 +397,63 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     const bursts: BurstParticle[] = [];
     const ledgeMap = new Map<HTMLElement, LedgeDrift>();
     let ledges: LedgeDrift[] = [];
+    let shelfCanvasLeft = 0;
+    let shelfCanvasTop = 0;
+    let shelfCanvasCssWidth = 0;
+    let shelfCanvasCssHeight = 0;
+
+    const layoutShelfCanvas = () => {
+      const canvas = shelfCanvasRef.current;
+      if (!canvas) return;
+      if (ledges.length === 0) {
+        canvas.style.display = 'none';
+        shelfCanvasCssWidth = 0;
+        shelfCanvasCssHeight = 0;
+        return;
+      }
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const ledge of ledges) {
+        const width = ledge.rect.width;
+        if (width < 28) continue;
+        minX = Math.min(minX, ledge.docLeft - 4);
+        maxX = Math.max(maxX, ledge.docLeft + width + 4);
+        minY = Math.min(minY, ledge.docTop - ledge.maxHeight - 6);
+        maxY = Math.max(maxY, ledge.docTop + 10);
+      }
+      if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+        canvas.style.display = 'none';
+        shelfCanvasCssWidth = 0;
+        shelfCanvasCssHeight = 0;
+        return;
+      }
+
+      const docLeft = Math.max(0, Math.floor(minX));
+      const docTop = Math.max(0, Math.floor(minY));
+      const cssW = Math.max(1, Math.ceil(maxX) - docLeft);
+      const cssH = Math.max(1, Math.ceil(maxY) - docTop);
+      const targetW = Math.round(cssW * dpr);
+      const targetH = Math.round(cssH * dpr);
+
+      canvas.style.display = '';
+      canvas.style.left = `${docLeft}px`;
+      canvas.style.top = `${docTop}px`;
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      shelfCanvasLeft = docLeft;
+      shelfCanvasTop = docTop;
+      shelfCanvasCssWidth = cssW;
+      shelfCanvasCssHeight = cssH;
+    };
 
     const syncLedges = () => {
       const els = Array.from(document.querySelectorAll<HTMLElement>('[data-snow-ledge]'));
@@ -388,6 +464,9 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         if (!activeSet.has(el)) ledgeMap.delete(el);
       }
 
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
+
       ledges = [];
       els.forEach((el, idx) => {
         const rect = el.getBoundingClientRect();
@@ -395,9 +474,13 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         const maxHeight = Number(el.dataset.snowLedgeMax || 9);
         const desiredBins = Math.max(6, Math.ceil(rect.width / BIN_SIZE) + 1);
         const existing = ledgeMap.get(el);
+        const docLeft = rect.left + scrollX;
+        const docTop = rect.top + scrollY;
 
         if (existing && Math.abs(existing.heights.length - desiredBins) <= 2) {
           existing.rect = rect;
+          existing.docLeft = docLeft;
+          existing.docTop = docTop;
           existing.maxHeight = maxHeight;
           ledges.push(existing);
         } else {
@@ -405,6 +488,8 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
           const created: LedgeDrift = {
             el,
             rect,
+            docLeft,
+            docTop,
             binSize: BIN_SIZE,
             maxHeight,
             heights: seeded.heights,
@@ -416,12 +501,35 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
           ledges.push(created);
         }
       });
+
+      layoutShelfCanvas();
+    };
+
+    const updateLedgeViewportRects = () => {
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
+      for (const ledge of ledges) {
+        const width = ledge.rect.width;
+        const height = ledge.rect.height;
+        ledge.rect = new DOMRect(
+          ledge.docLeft - scrollX,
+          ledge.docTop - scrollY,
+          width,
+          height
+        );
+      }
     };
 
     const updateLedgeRects = () => {
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
       for (const ledge of ledges) {
-        ledge.rect = ledge.el.getBoundingClientRect();
+        const rect = ledge.el.getBoundingClientRect();
+        ledge.rect = rect;
+        ledge.docLeft = rect.left + scrollX;
+        ledge.docTop = rect.top + scrollY;
       }
+      layoutShelfCanvas();
     };
 
     syncLedges();
@@ -897,6 +1005,26 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
 
       const newSide: ShovelerSide = getTinselZone(detail.x, width);
 
+      // Pieces draped onto DOM shelves stay decorative; just release any waiting floor shoveler
+      if (detail.surface === 'ledge') {
+        removePendingJobById(detail.id);
+        clearPieceTracking(detail.id);
+        for (const side of ['left', 'right'] as const) {
+          const s = side === 'left' ? leftShoveler : rightShoveler;
+          if (s.tinselJob?.id === detail.id) {
+            s.tinselHeld = false;
+            s.tinselJob = null;
+            s.returningFromTinsel = true;
+            s.phase = 'pause';
+            s.pauseRemaining = 1.0;
+            const img = side === 'left' ? leftShovelerRef.current : rightShovelerRef.current;
+            renderShoveler(img, s, true, side);
+          }
+        }
+        dispatchNextTinselJob();
+        return;
+      }
+
       // During rage-quit cooldown, keep newly dropped tinsel queued silently until cooldown ends
       if (rageQuitCooldownRemaining > 0) {
         if (!pieceOriginZone.has(detail.id)) {
@@ -1352,19 +1480,33 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     let lastPointerY: number | null = null;
     let lastPointerTime = performance.now();
 
-    const brushAt = (px: number, py: number, vx: number, vy: number) => {
+    const brushAt = (
+      px: number,
+      py: number,
+      vx: number,
+      vy: number,
+      radiusScale = 1,
+      powerScale = 1,
+      isDuster = false
+    ) => {
       const speed = Math.min(900, Math.hypot(vx, vy));
-      const swipePower = Math.max(0.45, Math.min(1.6, speed / 260));
-      // Compact brush sized close to a standard Windows 11 cursor
-      const brushRadiusPx = 10 + Math.min(4, swipePower * 2.5);
+      const swipePower = Math.max(0.45, Math.min(1.6, speed / 260)) * powerScale;
+      const dusterPower = Math.max(0.85, Math.min(2.5, speed / 145)) * powerScale;
+      // Feather-duster tinsel reaches wider & deeper around shelves and wipes snow like light dust
+      const brushRadiusPx = isDuster
+        ? (24 + Math.min(10, dusterPower * 4.2)) * radiusScale
+        : (10 + Math.min(4, swipePower * 2.5)) * radiusScale;
+      const ledgeMarginX = isDuster ? 16 : 8;
+      const ledgeAboveY = isDuster ? 24 : 16;
+      const ledgeBelowY = isDuster ? 16 : 8;
 
       for (const ledge of ledges) {
         const r = ledge.rect;
         if (r.width < 28 || r.bottom < -40 || r.top > height + 40) continue;
 
         // Interactive band around top edge of element
-        if (px < r.left - 8 || px > r.right + 8) continue;
-        if (py < r.top - 16 || py > r.top + 8) continue;
+        if (px < r.left - ledgeMarginX || px > r.right + ledgeMarginX) continue;
+        if (py < r.top - ledgeAboveY || py > r.top + ledgeBelowY) continue;
 
         const binCount = ledge.heights.length;
         const centerBin = (px - r.left) / ledge.binSize;
@@ -1379,12 +1521,14 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
           if (current <= 0.35) continue;
 
           const falloff = Math.cos((dist / radiusBins) * (Math.PI / 2));
-          const remove = Math.min(current, (2.2 + swipePower * 3.8) * falloff);
+          const remove = isDuster
+            ? Math.min(current, (5.8 + dusterPower * 9.5) * Math.max(0.45, falloff))
+            : Math.min(current, (2.2 + swipePower * 3.8) * falloff);
           ledge.heights[i] = Math.max(0, current - remove);
           displacedTotal += remove;
 
-          // Slight snow slumping onto adjacent outer ridge
-          if (dist > radiusBins * 0.6 && i > 0 && i < binCount - 1) {
+          // Slight snow slumping onto adjacent outer ridge for finger brush; feather duster flicks dust airborne
+          if (!isDuster && dist > radiusBins * 0.6 && i > 0 && i < binCount - 1) {
             const side = i < centerBin ? -1 : 1;
             const neighbor = i + side;
             if (ledge.heights[neighbor] < ledge.maxHeight * 1.15) {
@@ -1394,8 +1538,11 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         }
 
         if (displacedTotal > 0.25) {
-          ledge.cooldown = 3.2;
-          const spawnCount = Math.min(18, Math.max(3, Math.round(displacedTotal * 1.15)));
+          ledge.cooldown = isDuster ? 4.2 : 3.2;
+          const spawnCount = Math.min(
+            isDuster ? 22 : 18,
+            Math.max(3, Math.round(displacedTotal * (isDuster ? 1.35 : 1.15)))
+          );
           for (let p = 0; p < spawnCount; p++) {
             if (bursts.length > 400) break;
             const spreadX = (Math.random() - 0.5) * brushRadiusPx * 1.2;
@@ -1421,7 +1568,9 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       // - center (under portal): always brushable with heavy-snow resistance
       // - left/right sides: brushable only while that side's shoveler is actively entering
       if (py >= height - 48) {
-        const bankBrushRadius = 14 + Math.min(4, swipePower * 2.5);
+        const bankPowerScale = isDuster ? 0.55 * powerScale : powerScale;
+        const bankSwipePower = Math.max(0.45, Math.min(1.6, speed / 260)) * bankPowerScale;
+        const bankBrushRadius = (14 + Math.min(4, bankSwipePower * 2.5)) * radiusScale;
         const startBin = Math.max(0, Math.floor((px - bankBrushRadius) / BANK_STEP));
         const endBin = Math.min(bankBins - 1, Math.ceil((px + bankBrushRadius) / BANK_STEP));
         let clearedLeft = 0;
@@ -1452,7 +1601,8 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
           // Packed deep snow resists brushing so it takes multiple passes to carve through
           const resistance = 1 - depthRatio * 0.68;
           const falloff = Math.cos((dist / bankBrushRadius) * (Math.PI / 2));
-          const basePower = targetSide === 'center' ? 3.2 + swipePower * 4.0 : 4.5 + swipePower * 6.5;
+          const basePower =
+            targetSide === 'center' ? 3.2 + bankSwipePower * 4.0 : 4.5 + bankSwipePower * 6.5;
           const remove = Math.min(
             current,
             basePower * Math.max(0.35, falloff) * Math.max(0.28, resistance)
@@ -1509,12 +1659,13 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       px: number,
       py: number,
       vx: number,
-      vy: number
+      vy: number,
+      radius = 105,
+      strength = 1
     ) => {
       const speed = Math.min(1200, Math.hypot(vx, vy));
-      const windX = Math.max(-650, Math.min(650, vx * 0.5));
-      const windY = Math.max(-420, Math.min(420, vy * 0.32));
-      const radius = 105;
+      const windX = Math.max(-650, Math.min(650, vx * 0.5)) * strength;
+      const windY = Math.max(-420, Math.min(420, vy * 0.32)) * strength;
 
       for (const f of flakes) {
         const dx = f.x - px;
@@ -1525,7 +1676,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         const falloff = 1 - dist / radius;
         const nx = dist > 0.001 ? dx / dist : 0;
         const ny = dist > 0.001 ? dy / dist : 0;
-        const burst = (38 + speed * 0.2) * falloff;
+        const burst = (38 + speed * 0.2) * falloff * strength;
 
         f.pushX += nx * burst + windX * falloff * 0.45;
         f.pushY += ny * burst + windY * falloff * 0.4;
@@ -1540,6 +1691,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (pausedRef.current) return;
       const now = performance.now();
       const dt = Math.max(0.008, (now - lastPointerTime) / 1000);
       const vx = lastPointerX === null ? 0 : (e.clientX - lastPointerX) / dt;
@@ -1570,13 +1722,23 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     };
 
     const handleScroll = () => {
-      updateLedgeRects();
+      // The shelf canvas is document-absolute and scrolls natively with the DOM.
+      // Only refresh viewport-space rects used for pointer hit-testing; avoid
+      // re-measuring/redrawing on scroll so drifts never lag behind shelves.
+      updateLedgeViewportRects();
     };
 
     const handleResize = () => {
+      const prevWidth = width;
       resizeCanvases();
       syncLedges();
-      resetBankForFreshCycle();
+      updatePortalLimits();
+      if (shouldResetSnowCycleOnResize(prevWidth, width)) {
+        resetBankForFreshCycle();
+      }
+      if (prefersReducedMotion && !pausedRef.current) {
+        drawStaticReducedMotion();
+      }
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
@@ -1597,9 +1759,14 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       subtree: true,
     });
 
-    const drawDrift = (ctx: CanvasRenderingContext2D, ledge: LedgeDrift) => {
-      const r = ledge.rect;
-      if (r.width < 28 || r.bottom < -30 || r.top > height + 30) return;
+    const drawDrift = (
+      ctx: CanvasRenderingContext2D,
+      ledge: LedgeDrift,
+      originLeft: number,
+      originTop: number
+    ) => {
+      const widthPx = ledge.rect.width;
+      if (widthPx < 28) return;
 
       const hs = ledge.heights;
       const n = hs.length;
@@ -1608,9 +1775,9 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       const hasVisibleSnow = hs.some((h) => h > 0.3);
       if (!hasVisibleSnow) return;
 
-      const x0 = r.left - 1;
-      const yBase = r.top + 2; // hug the top border seam cleanly
-      const stepX = (r.width + 2) / (n - 1);
+      const x0 = ledge.docLeft - originLeft - 1;
+      const yBase = ledge.docTop - originTop + 2; // hug the top border seam cleanly
+      const stepX = (widthPx + 2) / (n - 1);
 
       const buildDriftPath = (offsetY: number) => {
         ctx.beginPath();
@@ -1667,6 +1834,18 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       ctx.restore();
     };
 
+    const redrawShelfDrifts = () => {
+      const canvas = shelfCanvasRef.current;
+      if (!canvas || shelfCanvasCssWidth <= 0 || shelfCanvasCssHeight <= 0) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, shelfCanvasCssWidth, shelfCanvasCssHeight);
+      for (const ledge of ledges) {
+        drawDrift(ctx, ledge, shelfCanvasLeft, shelfCanvasTop);
+      }
+    };
+
     const drawStaticReducedMotion = () => {
       bgCtx.clearRect(0, 0, width, height);
       for (const f of bgFlakes) {
@@ -1674,19 +1853,25 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       }
       drawBottomBank(bgCtx, true);
       fgCtx.clearRect(0, 0, width, height);
-      for (const ledge of ledges) {
-        drawDrift(fgCtx, ledge);
-      }
+      redrawShelfDrifts();
     };
 
     if (prefersReducedMotion) {
-      drawStaticReducedMotion();
+      if (!pausedRef.current) {
+        drawStaticReducedMotion();
+      }
+      resumeLoopRef.current = () => {
+        updateLedgeRects();
+        drawStaticReducedMotion();
+      };
       const handleReducedScroll = () => {
+        if (pausedRef.current) return;
         updateLedgeRects();
         drawStaticReducedMotion();
       };
       window.addEventListener('scroll', handleReducedScroll, { passive: true });
       return () => {
+        resumeLoopRef.current = null;
         window.removeEventListener('pointermove', handlePointerMove);
         window.removeEventListener('scroll', handleScroll);
         window.removeEventListener('scroll', handleReducedScroll);
@@ -1710,6 +1895,10 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
     let frameCount = 0;
 
     const tick = (now: number) => {
+      if (pausedRef.current) {
+        rafId = 0;
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       elapsed += dt;
@@ -1815,6 +2004,15 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         renderShoveler(rightShovelerRef.current, rightShoveler, false, 'right');
       }
 
+      // Moving detached tinsel pieces & peeling tails blow falling snow and feather-dust ledges
+      const tinselMotionPoints = getTinselMotionPoints();
+      for (let i = 0; i < tinselMotionPoints.length; i++) {
+        const pt = tinselMotionPoints[i];
+        blowFlakes(bgFlakes, pt.x, pt.y, pt.vx, pt.vy, 78, 0.6);
+        blowFlakes(fgWisps, pt.x, pt.y, pt.vx, pt.vy, 78, 0.6);
+        brushAt(pt.x, pt.y, pt.vx, pt.vy, 1, 1, Boolean(pt.duster));
+      }
+
       // 1. Background snow canvas (behind main portal)
       bgCtx.clearRect(0, 0, width, height);
       for (const f of bgFlakes) {
@@ -1856,10 +2054,10 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       // Bottom snowbank drawn on the background layer behind the site panel
       drawBottomBank(bgCtx);
 
-      // 2. Foreground snowdrifts + wisps + brush-off burst particles
+      // 2. Fixed foreground layer: ambient wisps + brush-off burst particles
       fgCtx.clearRect(0, 0, width, height);
 
-      // Slowly regrow snowdrifts after being brushed off
+      // Slowly regrow shelf snowdrifts after being brushed off
       let totalSnow = 0;
       for (const ledge of ledges) {
         if (ledge.cooldown > 0) {
@@ -1877,8 +2075,10 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
           }
           totalSnow += hs[i];
         }
-        drawDrift(fgCtx, ledge);
       }
+
+      // Shelf drifts live on a document-absolute canvas (scroll-locked to DOM shelves)
+      redrawShelfDrifts();
 
       // Subtle foreground ambient wisps
       for (const w of fgWisps) {
@@ -1922,10 +2122,23 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
       rafId = window.requestAnimationFrame(tick);
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    resumeLoopRef.current = () => {
+      updateLedgeRects();
+      lastTime = performance.now();
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    if (!pausedRef.current) {
+      rafId = window.requestAnimationFrame(tick);
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      resumeLoopRef.current = null;
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', handleResize);
@@ -1941,7 +2154,7 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
   if (!active) return null;
 
   return (
-    <>
+    <div aria-hidden="true" className={paused ? 'hidden' : undefined}>
       <canvas
         ref={bgCanvasRef}
         aria-hidden="true"
@@ -1954,6 +2167,19 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
         data-snow-layer="drifts"
         className="pointer-events-none fixed inset-0 z-[15]"
       />
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <canvas
+            ref={shelfCanvasRef}
+            aria-hidden="true"
+            data-snow-layer="shelf-drifts"
+            data-testid="snow-shelf-drifts-canvas"
+            className={`pointer-events-none absolute top-0 left-0 z-[14] ${
+              paused ? 'hidden' : ''
+            }`}
+          />,
+          document.body
+        )}
       {snowshovelGif && snowshovelWalkPng && (
         <>
           <img
@@ -2006,6 +2232,6 @@ export function SnowfallOverlay({ active }: SnowfallOverlayProps) {
           </div>
         </>
       )}
-    </>
+    </div>
   );
 }
