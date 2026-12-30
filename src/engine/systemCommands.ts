@@ -178,10 +178,12 @@ export function runNeofetch(
 export interface ProcEntry {
   user: string;
   pid: number;
+  ppid?: number;
   cpu: string;
   mem: string;
   vsz: number;
   rss: number;
+  shr?: number;
   tty: string;
   stat: string;
   start: string;
@@ -196,10 +198,12 @@ export function buildProcessList(state: GameState, effectiveUser: string): ProcE
     {
       user: 'root',
       pid: 1,
+      ppid: 0,
       cpu: '0.0',
       mem: '0.3',
       vsz: 19840,
       rss: 3120,
+      shr: 1180,
       tty: '?',
       stat: 'Ss',
       start: 'Nov17',
@@ -209,10 +213,12 @@ export function buildProcessList(state: GameState, effectiveUser: string): ProcE
     {
       user: 'root',
       pid: 2,
+      ppid: 0,
       cpu: '0.0',
       mem: '0.0',
       vsz: 0,
       rss: 0,
+      shr: 0,
       tty: '?',
       stat: 'S',
       start: 'Nov17',
@@ -231,10 +237,12 @@ export function buildProcessList(state: GameState, effectiveUser: string): ProcE
       procs.push({
         user: svc.user,
         pid: svc.pid,
+        ppid: 1,
         cpu: svc.name.includes('monitor') ? '0.3' : '0.1',
         mem: memPct,
         vsz,
         rss,
+        shr: Math.round(rss * 0.35),
         tty: '?',
         stat: 'Ss',
         start: 'Nov17',
@@ -247,10 +255,12 @@ export function buildProcessList(state: GameState, effectiveUser: string): ProcE
   procs.push({
     user: effectiveUser,
     pid: 4812,
+    ppid: 1,
     cpu: '0.0',
     mem: '0.2',
     vsz: 21420,
     rss: 3480,
+    shr: 1620,
     tty: 'pts/0',
     stat: 'Ss',
     start: '02:00',
