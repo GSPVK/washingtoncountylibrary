@@ -1459,6 +1459,9 @@ export function PortalTinsel() {
       const targetW = Math.round(vw * dpr);
       const targetH = Math.round(vh * dpr);
 
+      canvas.style.width = `${vw}px`;
+      canvas.style.height = `${vh}px`;
+
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -3731,7 +3734,7 @@ export function PortalTinsel() {
             ref={overlayCanvasRef}
             aria-hidden="true"
             data-testid="portal-tinsel-loose-canvas"
-            className="pointer-events-none fixed inset-0 z-[25]"
+            className="pointer-events-none fixed inset-0 z-[25] h-full w-full"
           />,
           document.body
         )}

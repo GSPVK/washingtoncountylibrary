@@ -182,10 +182,6 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
     const fgCtx = fgCanvas.getContext('2d');
     if (!bgCtx || !fgCtx) return;
 
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -957,22 +953,9 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
       }
     };
 
-    const reducedMotionCleanupTimers = new Map<string, number>();
-    const clearReducedMotionTimer = (id: string) => {
-      const existing = reducedMotionCleanupTimers.get(id);
-      if (existing !== undefined) {
-        window.clearTimeout(existing);
-        reducedMotionCleanupTimers.delete(id);
-      }
-    };
-
     const handleTinselPickedUp = (event: Event) => {
       const detail = (event as CustomEvent<TinselPickedUpDetail>).detail;
       if (!detail || typeof detail.id !== 'string') return;
-      if (prefersReducedMotion) {
-        clearReducedMotionTimer(detail.id);
-        return;
-      }
       if (!snowshovelGif || !snowshovelWalkPng) return;
       removePendingJobById(detail.id);
       crossZoneReactedIds.delete(detail.id);
@@ -999,18 +982,6 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
     const handleTinselDropped = (event: Event) => {
       const detail = (event as CustomEvent<TinselDroppedDetail>).detail;
       if (!detail || typeof detail.id !== 'string' || typeof detail.x !== 'number') return;
-      if (prefersReducedMotion) {
-        clearReducedMotionTimer(detail.id);
-        if (detail.surface === 'ledge') {
-          return;
-        }
-        const timerId = window.setTimeout(() => {
-          reducedMotionCleanupTimers.delete(detail.id);
-          emitTinselCleaned({ id: detail.id, side: detail.side });
-        }, 1200);
-        reducedMotionCleanupTimers.set(detail.id, timerId);
-        return;
-      }
       if (!snowshovelGif || !snowshovelWalkPng) return;
 
       const newSide: ShovelerSide = getTinselZone(detail.x, width);
@@ -1707,24 +1678,22 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
       const vx = lastPointerX === null ? 0 : (e.clientX - lastPointerX) / dt;
       const vy = lastPointerY === null ? 0 : (e.clientY - lastPointerY) / dt;
 
-      if (!prefersReducedMotion) {
-        const cvx = Math.max(-900, Math.min(900, vx));
-        const cvy = Math.max(-900, Math.min(900, vy));
-        if (lastPointerX !== null && lastPointerY !== null) {
-          const dx = e.clientX - lastPointerX;
-          const dy = e.clientY - lastPointerY;
-          const dist = Math.hypot(dx, dy);
-          const steps = Math.min(10, Math.max(1, Math.ceil(dist / 10)));
-          for (let s = 1; s <= steps; s++) {
-            const t = s / steps;
-            brushAt(lastPointerX + dx * t, lastPointerY + dy * t, cvx, cvy);
-          }
-        } else {
-          brushAt(e.clientX, e.clientY, cvx, cvy);
+      const cvx = Math.max(-900, Math.min(900, vx));
+      const cvy = Math.max(-900, Math.min(900, vy));
+      if (lastPointerX !== null && lastPointerY !== null) {
+        const dx = e.clientX - lastPointerX;
+        const dy = e.clientY - lastPointerY;
+        const dist = Math.hypot(dx, dy);
+        const steps = Math.min(10, Math.max(1, Math.ceil(dist / 10)));
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          brushAt(lastPointerX + dx * t, lastPointerY + dy * t, cvx, cvy);
         }
-        blowFlakes(bgFlakes, e.clientX, e.clientY, vx, vy);
-        blowFlakes(fgWisps, e.clientX, e.clientY, vx, vy);
+      } else {
+        brushAt(e.clientX, e.clientY, cvx, cvy);
       }
+      blowFlakes(bgFlakes, e.clientX, e.clientY, vx, vy);
+      blowFlakes(fgWisps, e.clientX, e.clientY, vx, vy);
 
       lastPointerX = e.clientX;
       lastPointerY = e.clientY;
@@ -1746,9 +1715,6 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
       if (shouldResetSnowCycleOnResize(prevWidth, width)) {
         resetBankForFreshCycle();
       }
-      if (prefersReducedMotion && !pausedRef.current) {
-        drawStaticReducedMotion();
-      }
     };
 
     const handleShelfSnowClear = (event: Event) => {
@@ -1766,7 +1732,7 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
           hs[i] = 0;
         }
         ledge.cooldown = 4.5;
-        if (clearedAny > 0.5 && !prefersReducedMotion && bursts.length < 360) {
+        if (clearedAny > 0.5 && bursts.length < 360) {
           const spawnCount = Math.min(24, Math.max(6, Math.round(clearedAny * 0.25)));
           for (let p = 0; p < spawnCount; p++) {
             if (bursts.length >= 400) break;
@@ -1785,9 +1751,6 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
             });
           }
         }
-      }
-      if (prefersReducedMotion && !pausedRef.current) {
-        redrawShelfDrifts();
       }
     };
 
@@ -1896,50 +1859,6 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
         drawDrift(ctx, ledge, shelfCanvasLeft, shelfCanvasTop);
       }
     };
-
-    const drawStaticReducedMotion = () => {
-      bgCtx.clearRect(0, 0, width, height);
-      for (const f of bgFlakes) {
-        drawSnowGlyph(bgCtx, f.char, f.x, f.y, f.fontSize, f.alpha * 0.55);
-      }
-      drawBottomBank(bgCtx, true);
-      fgCtx.clearRect(0, 0, width, height);
-      redrawShelfDrifts();
-    };
-
-    if (prefersReducedMotion) {
-      if (!pausedRef.current) {
-        drawStaticReducedMotion();
-      }
-      resumeLoopRef.current = () => {
-        updateLedgeRects();
-        drawStaticReducedMotion();
-      };
-      const handleReducedScroll = () => {
-        if (pausedRef.current) return;
-        updateLedgeRects();
-        drawStaticReducedMotion();
-      };
-      window.addEventListener('scroll', handleReducedScroll, { passive: true });
-      return () => {
-        resumeLoopRef.current = null;
-        window.removeEventListener('pointermove', handlePointerMove);
-        window.removeEventListener('scroll', handleScroll);
-        window.removeEventListener('scroll', handleReducedScroll);
-        window.removeEventListener('resize', handleResize);
-        window.removeEventListener(TINSEL_DROPPED_EVENT, handleTinselDropped);
-        window.removeEventListener(TINSEL_PICKED_UP_EVENT, handleTinselPickedUp);
-        window.removeEventListener(TINSEL_SHELF_SNOW_CLEAR_EVENT, handleShelfSnowClear);
-        for (const timerId of reducedMotionCleanupTimers.values()) {
-          window.clearTimeout(timerId);
-        }
-        reducedMotionCleanupTimers.clear();
-        leftImgEl?.removeEventListener('click', handleLeftShovelerClick);
-        rightImgEl?.removeEventListener('click', handleRightShovelerClick);
-        mutationObserver.disconnect();
-        if (syncTimer !== null) window.clearTimeout(syncTimer);
-      };
-    }
 
     let rafId = 0;
     let lastTime = performance.now();
