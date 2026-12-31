@@ -63,6 +63,7 @@ export interface FoilStarSpec {
 export const TINSEL_TILE_HEIGHT = 120;
 export const TINSEL_SEGMENT_PX = 24;
 export const TINSEL_MAX_PULL_PX = 56;
+export const TINSEL_SHELF_MAX_PULL_PX = TINSEL_MAX_PULL_PX / 3;
 export const TINSEL_PLUCK_MAX_IMPULSE = 95;
 export const TINSEL_PLUCK_VELOCITY_FACTOR = 0.065;
 export const TINSEL_TEAR_HOLD_SECONDS = 3.0;
@@ -268,7 +269,7 @@ export function applyPluckImpulse(
 export function stepTinselChain(
   chain: TinselChain,
   dtRaw: number,
-  drag: { y: number; rawDx: number } | null
+  drag: { y: number; rawDx: number; maxPull?: number } | null
 ): void {
   const dt = Math.min(0.032, Math.max(0.001, dtRaw));
   const substeps = dt > 0.016 ? 2 : 1;
@@ -281,7 +282,11 @@ export function stepTinselChain(
   const kNeighbor = 320;
   const damping = 6.4;
 
-  const targetDx = drag ? softClampPull(drag.rawDx) : 0;
+  const targetDx = drag
+    ? drag.maxPull !== undefined
+      ? (softClampPull(drag.rawDx) * drag.maxPull) / TINSEL_MAX_PULL_PX
+      : softClampPull(drag.rawDx)
+    : 0;
   const grabRadius = 46;
 
   for (let step = 0; step < substeps; step++) {
@@ -704,6 +709,45 @@ function findNearestSurfaceY(
   return bestY;
 }
 
+export const TINSEL_MAX_SHELF_OVERHANG_RATIO = 0.6;
+
+interface LedgeOverhangStats {
+  leftOverhang: number;
+  rightOverhang: number;
+  overhangingCount: number;
+  dominantSideCount: number;
+  overhangRatio: number;
+  slipDir: -1 | 1;
+}
+
+function getLedgeOverhangStats(
+  nodes: readonly LooseRibbonNode[],
+  ledge: TinselLedge
+): LedgeOverhangStats {
+  const centerX = (ledge.left + ledge.right) * 0.5;
+  let leftOverhang = 0;
+  let rightOverhang = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const nd = nodes[i];
+    if (nd.x < ledge.left - 3 || (nd.y > ledge.top + 4 && nd.x < centerX)) {
+      leftOverhang += 1;
+    } else if (nd.x > ledge.right + 3 || (nd.y > ledge.top + 4 && nd.x >= centerX)) {
+      rightOverhang += 1;
+    }
+  }
+  const n = Math.max(1, nodes.length);
+  const dominantSideCount = Math.max(leftOverhang, rightOverhang);
+  const slipDir: -1 | 1 = rightOverhang >= leftOverhang ? 1 : -1;
+  return {
+    leftOverhang,
+    rightOverhang,
+    overhangingCount: leftOverhang + rightOverhang,
+    dominantSideCount,
+    overhangRatio: dominantSideCount / n,
+    slipDir,
+  };
+}
+
 export function stepLoosePiece(
   piece: LooseTinselPiece,
   dtRaw: number,
@@ -724,6 +768,28 @@ export function stepLoosePiece(
   for (let i = 0; i < n; i++) {
     prevXs[i] = nodes[i].x;
     prevYs[i] = nodes[i].y;
+  }
+
+  if (piece.phase === 'resting') {
+    if (!piece.fadingOut && piece.restingSurface === 'ledge' && piece.restingLedgeId) {
+      let pinnedLedge: TinselLedge | null = null;
+      for (let i = 0; i < ledges.length; i++) {
+        if (ledges[i].id === piece.restingLedgeId) {
+          pinnedLedge = ledges[i];
+          break;
+        }
+      }
+      if (pinnedLedge) {
+        const overhang = getLedgeOverhangStats(nodes, pinnedLedge);
+        if (overhang.overhangRatio > TINSEL_MAX_SHELF_OVERHANG_RATIO) {
+          piece.phase = 'falling';
+          piece.restingSurface = null;
+          piece.restingLedgeId = null;
+          piece.restAgeSeconds = 0;
+          piece.floorContactSeconds = 0;
+        }
+      }
+    }
   }
 
   if (piece.phase === 'resting') {
@@ -952,20 +1018,6 @@ export function stepLoosePiece(
   }
 
   if (piece.phase === 'falling') {
-    // Horizontal static shelf friction: balanced shelf contact holds an overhang in place,
-    // while only 1-2 nodes on a ledge edge are overcome by hanging weight and slip off cleanly.
-    const maxStaticGrip = 340 * dt2;
-    for (let i = 0; i < n; i++) {
-      if (nodeLedge[i] !== null) {
-        const dx = nodes[i].x - prevXs[i];
-        if (Math.abs(dx) <= maxStaticGrip) {
-          nodes[i].x = prevXs[i];
-        } else {
-          nodes[i].x -= Math.sign(dx) * maxStaticGrip;
-        }
-      }
-    }
-
     let minY = Infinity;
     let maxY = -Infinity;
     let sumX = 0;
@@ -977,8 +1029,6 @@ export function stepLoosePiece(
       if (nodes[i].y < minY) minY = nodes[i].y;
       if (nodes[i].y > maxY) maxY = nodes[i].y;
       sumX += nodes[i].x;
-      const sp = Math.hypot(nodes[i].x - nodes[i].px, nodes[i].y - nodes[i].py);
-      if (sp > maxSpeed) maxSpeed = sp;
       if (nodes[i].y >= floorY - 2) {
         touchingFloor = true;
       }
@@ -999,6 +1049,44 @@ export function stepLoosePiece(
       }
     }
     const touchingLedge = dominantLedge !== null && dominantLedgeCount > 0;
+    const dominantOverhang = dominantLedge
+      ? getLedgeOverhangStats(nodes, dominantLedge)
+      : null;
+    const shouldSlipOffLedge =
+      dominantOverhang !== null &&
+      dominantOverhang.overhangRatio > TINSEL_MAX_SHELF_OVERHANG_RATIO;
+
+    // Horizontal static shelf friction: balanced shelf contact holds an overhang (<= 60%) in place,
+    // while > 60% overhang loses grip and slides off the ledge cleanly.
+    if (shouldSlipOffLedge && dominantLedge && dominantOverhang) {
+      const excess = Math.min(
+        0.4,
+        dominantOverhang.overhangRatio - TINSEL_MAX_SHELF_OVERHANG_RATIO
+      );
+      const slipStep = dominantOverhang.slipDir * (180 + excess * 700) * dt2;
+      for (let i = 0; i < n; i++) {
+        if (nodeLedge[i] === dominantLedge) {
+          nodes[i].x = Math.max(minX, Math.min(maxX, nodes[i].x + slipStep));
+        }
+      }
+    } else {
+      const maxStaticGrip = 340 * dt2;
+      for (let i = 0; i < n; i++) {
+        if (nodeLedge[i] !== null) {
+          const dx = nodes[i].x - prevXs[i];
+          if (Math.abs(dx) <= maxStaticGrip) {
+            nodes[i].x = prevXs[i];
+          } else {
+            nodes[i].x -= Math.sign(dx) * maxStaticGrip;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < n; i++) {
+      const sp = Math.hypot(nodes[i].x - nodes[i].px, nodes[i].y - nodes[i].py);
+      if (sp > maxSpeed) maxSpeed = sp;
+    }
 
     if (touchingFloor || touchingLedge) {
       piece.floorContactSeconds += dt;
@@ -1019,25 +1107,19 @@ export function stepLoosePiece(
       return true;
     }
 
-    // Settle onto a shelf ledge if wholly flat on it OR draped stably over its edge without slipping off
-    if (!touchingFloor && touchingLedge && dominantLedge) {
-      let overhangingCount = 0;
-      for (let i = 0; i < n; i++) {
-        if (nodes[i].x < dominantLedge.left - 3 || nodes[i].x > dominantLedge.right + 3) {
-          overhangingCount += 1;
-        }
-      }
+    // Settle onto a shelf ledge quickly (so it survives scrolling) as long as <= 60% overhangs the edge
+    if (!touchingFloor && touchingLedge && dominantLedge && dominantOverhang && !shouldSlipOffLedge) {
       const flatOnLedge =
-        overhangingCount === 0 &&
+        dominantOverhang.overhangingCount === 0 &&
         dominantLedgeCount >= Math.ceil(n * 0.4) &&
         dominantLedge.top - minY <= 26 &&
         maxY - dominantLedge.top <= 16;
       const stableDrape =
-        overhangingCount > 0 &&
-        dominantLedgeCount >= Math.ceil(n * 0.45) &&
-        maxSpeed < 0.42 &&
-        (maxY >= dominantLedge.top + 8 || piece.floorContactSeconds >= 1.2);
-      const flatTimeout = flatOnLedge && piece.floorContactSeconds >= 1.45;
+        dominantOverhang.overhangingCount > 0 &&
+        dominantLedgeCount >= Math.max(1, Math.floor(n * 0.35)) &&
+        maxSpeed < 0.65 &&
+        (maxY >= dominantLedge.top + 5 || piece.floorContactSeconds >= 0.25);
+      const flatTimeout = flatOnLedge && piece.floorContactSeconds >= 0.65;
       if ((flatOnLedge && maxSpeed < 1.35) || stableDrape || flatTimeout) {
         piece.phase = 'resting';
         piece.restingSurface = 'ledge';
@@ -1448,4 +1530,408 @@ export function hasPersistedTinselDamage(): boolean {
   const s = loadPersistedTinselState();
   return isPersistedSideDamaged(s.left) || isPersistedSideDamaged(s.right);
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Horizontal Shelf Tinsel: 5s settle -> smooth spread & edge-only peeling   */
+/* -------------------------------------------------------------------------- */
+
+export const TINSEL_SHELF_ROOT_SECONDS = 5.0;
+export const TINSEL_SHELF_SPREAD_SECONDS = 0.95;
+export const TINSEL_SHELF_PEEL_EDGE_HIT_PX = 42;
+export const TINSEL_SHELF_DETACH_SPAN_PX = 20;
+
+export type ShelfTinselEnd = 'left' | 'right';
+
+export interface ShelfPeeledTail {
+  end: ShelfTinselEnd;
+  anchorOffset: number; // 0..width relative to ledge.left where glued strip ends
+  origEdgeOffset: number; // 0 for left edge, width for right edge
+  peeledLength: number;
+  detached: boolean;
+  nodes: LooseRibbonNode[]; // shelf-local coords (x relative to ledge.left, y relative to ledge.top)
+  segmentLen: number;
+  active: boolean;
+}
+
+export interface ShelfTinselStrip {
+  id: string;
+  ledgeId: string;
+  sourceSide: TinselSide;
+  width: number;
+  gluedLeft: number;
+  gluedRight: number;
+  spreading: boolean;
+  spreadElapsed: number;
+  spreadDuration: number;
+  startLeftOffset: number;
+  startRightOffset: number;
+  chain: TinselChain; // parametric X along shelf [0..width], `dx` is vertical deflection relative to ledge.top
+  leftTail: ShelfPeeledTail | null;
+  rightTail: ShelfPeeledTail | null;
+  lastLedgeLeft: number;
+  lastLedgeTop: number;
+}
+
+export function createShelfTinselFromPiece(
+  piece: LooseTinselPiece,
+  ledge: TinselLedge
+): ShelfTinselStrip {
+  const width = Math.max(40, ledge.right - ledge.left);
+  let minNodeX = Infinity;
+  let maxNodeX = -Infinity;
+  for (let i = 0; i < piece.nodes.length; i++) {
+    const x = piece.nodes[i].x;
+    if (x < minNodeX) minNodeX = x;
+    if (x > maxNodeX) maxNodeX = x;
+  }
+  const minSpan = Math.min(width, 24);
+  const startLeftOffset = Math.max(0, Math.min(width - minSpan, minNodeX - ledge.left));
+  const startRightOffset = Math.max(
+    startLeftOffset + minSpan,
+    Math.min(width, maxNodeX - ledge.left)
+  );
+
+  const chain = createTinselChain(width, TINSEL_SEGMENT_PX);
+  // Seed initial subtle wave from resting piece height offsets so it relaxes smoothly onto ledge.top
+  if (piece.nodes.length >= 2) {
+    for (let i = 1; i < chain.nodes.length - 1; i++) {
+      const localX = chain.nodes[i].y;
+      if (localX < startLeftOffset || localX > startRightOffset) continue;
+      const worldX = ledge.left + localX;
+      let bestDist = Infinity;
+      let bestDy = 0;
+      for (let k = 0; k < piece.nodes.length; k++) {
+        const d = Math.abs(piece.nodes[k].x - worldX);
+        if (d < bestDist) {
+          bestDist = d;
+          bestDy = piece.nodes[k].y - ledge.top;
+        }
+      }
+      chain.nodes[i].dx = Math.max(-14, Math.min(18, bestDy * 0.65));
+    }
+  }
+
+  return {
+    id: `shelf-${piece.id}`,
+    ledgeId: ledge.id,
+    sourceSide: piece.side,
+    width,
+    gluedLeft: startLeftOffset,
+    gluedRight: startRightOffset,
+    spreading: true,
+    spreadElapsed: 0,
+    spreadDuration: TINSEL_SHELF_SPREAD_SECONDS,
+    startLeftOffset,
+    startRightOffset,
+    chain,
+    leftTail: null,
+    rightTail: null,
+    lastLedgeLeft: ledge.left,
+    lastLedgeTop: ledge.top,
+  };
+}
+
+export function stepShelfTinselSpread(strip: ShelfTinselStrip, dtRaw: number): boolean {
+  if (!strip.spreading) {
+    strip.gluedLeft = strip.leftTail && !strip.leftTail.detached ? strip.leftTail.anchorOffset : 0;
+    strip.gluedRight =
+      strip.rightTail && !strip.rightTail.detached ? strip.rightTail.anchorOffset : strip.width;
+    return false;
+  }
+  const dt = Math.min(0.032, Math.max(0.001, dtRaw));
+  strip.spreadElapsed = Math.min(strip.spreadDuration, strip.spreadElapsed + dt);
+  const t = strip.spreadDuration > 0 ? strip.spreadElapsed / strip.spreadDuration : 1;
+  const ease = 1 - Math.pow(1 - t, 3);
+  strip.gluedLeft = strip.startLeftOffset * (1 - ease);
+  strip.gluedRight = strip.startRightOffset + (strip.width - strip.startRightOffset) * ease;
+  if (strip.spreadElapsed >= strip.spreadDuration) {
+    strip.spreading = false;
+    strip.gluedLeft = 0;
+    strip.gluedRight = strip.width;
+    return false;
+  }
+  return true;
+}
+
+export function resizeShelfTinsel(strip: ShelfTinselStrip, newWidthRaw: number): void {
+  const newWidth = Math.max(40, newWidthRaw);
+  const prevWidth = Math.max(1, strip.width);
+  if (Math.abs(newWidth - prevWidth) < 0.5) return;
+  const scale = newWidth / prevWidth;
+  strip.width = newWidth;
+  strip.chain = resizeTinselChain(strip.chain, newWidth);
+  strip.startLeftOffset *= scale;
+  strip.startRightOffset *= scale;
+  strip.gluedLeft *= scale;
+  strip.gluedRight *= scale;
+  if (strip.leftTail) {
+    strip.leftTail.origEdgeOffset = 0;
+    strip.leftTail.anchorOffset = Math.max(0, Math.min(newWidth, strip.leftTail.anchorOffset * scale));
+    for (let i = 0; i < strip.leftTail.nodes.length; i++) {
+      strip.leftTail.nodes[i].x *= scale;
+      strip.leftTail.nodes[i].px *= scale;
+    }
+  }
+  if (strip.rightTail) {
+    strip.rightTail.origEdgeOffset = newWidth;
+    strip.rightTail.anchorOffset = Math.max(0, Math.min(newWidth, strip.rightTail.anchorOffset * scale));
+    for (let i = 0; i < strip.rightTail.nodes.length; i++) {
+      strip.rightTail.nodes[i].x *= scale;
+      strip.rightTail.nodes[i].px *= scale;
+    }
+  }
+}
+
+export function createShelfPeeledTail(
+  end: ShelfTinselEnd,
+  stripWidth: number,
+  anchorOffset = end === 'left' ? 0 : stripWidth
+): ShelfPeeledTail {
+  const origEdgeOffset = end === 'left' ? 0 : stripWidth;
+  const peeledLength = Math.max(
+    0,
+    end === 'left' ? anchorOffset - origEdgeOffset : origEdgeOffset - anchorOffset
+  );
+  const tail: ShelfPeeledTail = {
+    end,
+    anchorOffset,
+    origEdgeOffset,
+    peeledLength,
+    detached: false,
+    nodes: [],
+    segmentLen: 14,
+    active: false,
+  };
+  if (peeledLength > 1) {
+    rebuildShelfTailNodes(tail, peeledLength);
+  }
+  return tail;
+}
+
+export function rebuildShelfTailNodes(tail: ShelfPeeledTail, newLength: number): void {
+  const clampedLen = Math.max(0, newLength);
+  tail.peeledLength = clampedLen;
+  if (clampedLen < 1) {
+    tail.nodes = [];
+    tail.active = false;
+    return;
+  }
+  const desiredCount = getTailNodeCount(clampedLen);
+  const nextSegLen = clampedLen / (desiredCount - 1);
+
+  if (tail.nodes.length === 0) {
+    const nodes: LooseRibbonNode[] = [];
+    for (let i = 0; i < desiredCount; i++) {
+      const y = i * nextSegLen;
+      nodes.push({ x: tail.anchorOffset, y, px: tail.anchorOffset, py: y });
+    }
+    tail.nodes = nodes;
+    tail.segmentLen = nextSegLen;
+    return;
+  }
+
+  const old = tail.nodes;
+  const oldMaxIdx = old.length - 1;
+  const nextNodes: LooseRibbonNode[] = [];
+  for (let i = 0; i < desiredCount; i++) {
+    if (i === 0) {
+      nextNodes.push({ x: tail.anchorOffset, y: 0, px: tail.anchorOffset, py: 0 });
+      continue;
+    }
+    const f = (i / (desiredCount - 1)) * oldMaxIdx;
+    const i0 = Math.min(oldMaxIdx, Math.floor(f));
+    const i1 = Math.min(oldMaxIdx, i0 + 1);
+    const t = f - i0;
+    const x = old[i0].x + (old[i1].x - old[i0].x) * t;
+    const y = old[i0].y + (old[i1].y - old[i0].y) * t;
+    const px = old[i0].px + (old[i1].px - old[i0].px) * t;
+    const py = old[i0].py + (old[i1].py - old[i0].py) * t;
+    nextNodes.push({ x, y, px, py });
+  }
+  tail.nodes = nextNodes;
+  tail.segmentLen = nextSegLen;
+}
+
+export function applyShelfTailImpulse(
+  tail: ShelfPeeledTail,
+  localX: number,
+  impulseVx: number,
+  impulseVy: number
+): void {
+  if (tail.detached || tail.nodes.length < 2) return;
+  const capVx = Math.max(-220, Math.min(220, impulseVx)) * 0.014;
+  const capVy = Math.max(-180, Math.min(180, impulseVy)) * 0.014;
+  for (let i = 1; i < tail.nodes.length; i++) {
+    const dist = Math.abs(tail.nodes[i].x - localX);
+    if (dist < 64) {
+      const w = 1 - dist / 64;
+      tail.nodes[i].px -= capVx * w;
+      tail.nodes[i].py -= capVy * w;
+    }
+  }
+  tail.active = true;
+}
+
+export function stepShelfPeeledTail(
+  tail: ShelfPeeledTail,
+  stripWidth: number,
+  otherBoundaryOffset: number,
+  dtRaw: number,
+  dragTarget: { x: number; y: number } | null,
+  grabNodeIdxRaw?: number
+): StepPeeledTailResult {
+  if (tail.detached) return { peeledMore: false, detachedNow: false };
+
+  const dt = Math.min(0.032, Math.max(0.001, dtRaw));
+  let peeledMore = false;
+  let detachedNow = false;
+
+  const initialCount = tail.nodes.length;
+  const resolveGrabIdx = (len: number) => {
+    if (len < 2) return 0;
+    if (typeof grabNodeIdxRaw !== 'number') return len - 1;
+    return Math.max(1, Math.min(len - 1, Math.round(grabNodeIdxRaw)));
+  };
+
+  if (dragTarget) {
+    tail.active = true;
+    const pullDist = Math.hypot(dragTarget.x - tail.anchorOffset, dragTarget.y);
+    const grabIdx = resolveGrabIdx(initialCount);
+    const heldArcLen = initialCount >= 2 ? grabIdx * tail.segmentLen : tail.peeledLength;
+    const threshold = Math.max(10, heldArcLen + 10);
+
+    if (pullDist > threshold) {
+      const deltaPeel = Math.min(
+        TINSEL_PEEL_MAX_SPEED_PX_PER_SEC * dt,
+        (pullDist - threshold) * TINSEL_PEEL_PULL_GAIN * dt
+      );
+      if (deltaPeel > 0.01) {
+        if (tail.end === 'left') {
+          const limit = Math.max(0, Math.min(stripWidth, otherBoundaryOffset));
+          tail.anchorOffset = Math.min(limit, tail.anchorOffset + deltaPeel);
+          rebuildShelfTailNodes(tail, tail.anchorOffset - tail.origEdgeOffset);
+          peeledMore = true;
+          if (limit - tail.anchorOffset <= TINSEL_SHELF_DETACH_SPAN_PX) {
+            detachedNow = true;
+          }
+        } else {
+          const limit = Math.max(0, Math.min(stripWidth, otherBoundaryOffset));
+          tail.anchorOffset = Math.max(limit, tail.anchorOffset - deltaPeel);
+          rebuildShelfTailNodes(tail, tail.origEdgeOffset - tail.anchorOffset);
+          peeledMore = true;
+          if (tail.anchorOffset - limit <= TINSEL_SHELF_DETACH_SPAN_PX) {
+            detachedNow = true;
+          }
+        }
+      }
+    } else if (tail.peeledLength < 2 && pullDist > 7) {
+      const initial = Math.min(96 * dt, (pullDist - 5) * 1.45 * dt);
+      if (initial > 0.01) {
+        if (tail.end === 'left') {
+          const limit = Math.max(0, Math.min(stripWidth, otherBoundaryOffset));
+          tail.anchorOffset = Math.min(limit, tail.anchorOffset + initial);
+          rebuildShelfTailNodes(tail, tail.anchorOffset - tail.origEdgeOffset);
+          if (limit - tail.anchorOffset <= TINSEL_SHELF_DETACH_SPAN_PX) {
+            detachedNow = true;
+          }
+        } else {
+          const limit = Math.max(0, Math.min(stripWidth, otherBoundaryOffset));
+          tail.anchorOffset = Math.max(limit, tail.anchorOffset - initial);
+          rebuildShelfTailNodes(tail, tail.origEdgeOffset - tail.anchorOffset);
+          if (tail.anchorOffset - limit <= TINSEL_SHELF_DETACH_SPAN_PX) {
+            detachedNow = true;
+          }
+        }
+        peeledMore = true;
+      }
+    }
+  }
+
+  const nodes = tail.nodes;
+  const n = nodes.length;
+  if (n < 2) {
+    return { peeledMore, detachedNow };
+  }
+
+  if (!tail.active && !dragTarget) {
+    return { peeledMore, detachedNow };
+  }
+
+  const activeGrabIdx = dragTarget ? resolveGrabIdx(n) : -1;
+  const gravity = 820;
+  const damping = dragTarget ? 0.91 : 0.935;
+  const dt2 = dt * dt;
+
+  for (let i = 1; i < n; i++) {
+    if (dragTarget && i === activeGrabIdx) continue;
+    const node = nodes[i];
+    const vx = (node.x - node.px) * damping;
+    const vy = (node.y - node.py) * damping;
+    node.px = node.x;
+    node.py = node.y;
+    node.x += vx;
+    node.y += vy + gravity * dt2;
+  }
+
+  const pinGrab = () => {
+    if (dragTarget && activeGrabIdx >= 1 && activeGrabIdx < n) {
+      const held = nodes[activeGrabIdx];
+      held.x = dragTarget.x;
+      held.y = dragTarget.y;
+      held.px = dragTarget.x;
+      held.py = dragTarget.y;
+    }
+  };
+
+  for (let it = 0; it < 6; it++) {
+    nodes[0].x = tail.anchorOffset;
+    nodes[0].y = 0;
+    pinGrab();
+    for (let i = 0; i < n - 1; i++) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy) || 0.0001;
+      const diff = (dist - tail.segmentLen) / dist;
+      const aPinned = i === 0 || i === activeGrabIdx;
+      const bPinned = i + 1 === activeGrabIdx;
+      if (aPinned && !bPinned) {
+        b.x -= dx * diff;
+        b.y -= dy * diff;
+      } else if (!aPinned && bPinned) {
+        a.x += dx * diff;
+        a.y += dy * diff;
+      } else if (!aPinned && !bPinned) {
+        a.x += dx * diff * 0.5;
+        a.y += dy * diff * 0.5;
+        b.x -= dx * diff * 0.5;
+        b.y -= dy * diff * 0.5;
+      }
+    }
+  }
+
+  nodes[0].px = nodes[0].x;
+  nodes[0].py = nodes[0].y;
+
+  if (!dragTarget) {
+    let maxSpeedSq = 0;
+    for (let i = 1; i < n; i++) {
+      const vx = nodes[i].x - nodes[i].px;
+      const vy = nodes[i].y - nodes[i].py;
+      const sp = vx * vx + vy * vy;
+      if (sp > maxSpeedSq) maxSpeedSq = sp;
+    }
+    if (maxSpeedSq < 0.004) {
+      tail.active = false;
+      for (let i = 1; i < n; i++) {
+        nodes[i].px = nodes[i].x;
+        nodes[i].py = nodes[i].y;
+      }
+    }
+  }
+
+  return { peeledMore, detachedNow };
+}
+
 

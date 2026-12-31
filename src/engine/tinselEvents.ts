@@ -72,6 +72,29 @@ export function getTinselMotionPoints(): readonly TinselMotionPoint[] {
   return activeTinselMotionPoints;
 }
 
+export const TINSEL_SHELF_SNOW_CLEAR_EVENT = 'wcpl:tinsel-shelf-snow-clear';
+
+export interface TinselShelfSnowClearDetail {
+  ledgeId: string;
+}
+
+export function emitTinselShelfSnowClear(detail: TinselShelfSnowClearDetail): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<TinselShelfSnowClearDetail>(TINSEL_SHELF_SNOW_CLEAR_EVENT, { detail })
+  );
+}
+
+let coveredLedgeIds: ReadonlySet<string> = new Set();
+
+export function setTinselCoveredLedgeIds(ids: ReadonlySet<string>): void {
+  coveredLedgeIds = new Set(ids);
+}
+
+export function getTinselCoveredLedgeIds(): ReadonlySet<string> {
+  return coveredLedgeIds;
+}
+
 export function emitTinselState(detail: TinselStateDetail): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent<TinselStateDetail>(TINSEL_STATE_EVENT, { detail }));

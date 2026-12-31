@@ -5,6 +5,8 @@ import {
   computeTearGap,
   createLoosePiece,
   createPeeledTail,
+  createShelfPeeledTail,
+  createShelfTinselFromPiece,
   createSparkles,
   createTinselChain,
   createTinselTearState,
@@ -17,18 +19,24 @@ import {
   isPersistedSideDamaged,
   launchBowFlight,
   pickupLoosePiece,
+  resizeShelfTinsel,
   sampleChainOffset,
   settleChain,
   softClampPull,
   stepBowFlight,
   stepLoosePiece,
   stepPeeledTail,
+  stepShelfPeeledTail,
+  stepShelfTinselSpread,
   stepSparkles,
   stepTinselChain,
   stepTinselWear,
   TINSEL_MAX_PULL_PX,
   TINSEL_PEEL_MAX_SPEED_PX_PER_SEC,
   TINSEL_PLUCK_MAX_IMPULSE,
+  TINSEL_SHELF_DETACH_SPAN_PX,
+  TINSEL_SHELF_MAX_PULL_PX,
+  TINSEL_SHELF_SPREAD_SECONDS,
   TINSEL_STRETCH_TEAR_MIN_PX,
   TINSEL_TEAR_HOLD_SECONDS,
   TINSEL_TEAR_PIECE_HEIGHT_PX,
@@ -711,5 +719,191 @@ test('shelf-resting piece stays pinned to its ledge when scrolled above top or b
     `Expected shelf piece scrolled below floorY to stay on top=920, got ${piece.nodes.map((n) => n.y.toFixed(1)).join(',')}`
   );
 });
+
+test('loose piece slips off shelf when >60% hangs over edge, even if already resting', () => {
+  const shelf: TinselLedge = { id: 'search-well', left: 260, right: 600, top: 240 };
+
+  // 1) Falling with 70% (7/10 nodes) overhanging off the right edge -> must slide off to floor
+  const heavyOverhang = createLoosePiece('overhang-70', 'right', 600, 240, false, 144, 10, 0);
+  heavyOverhang.phase = 'falling';
+  const seg = heavyOverhang.segmentLen;
+  for (let i = 0; i < heavyOverhang.nodes.length; i++) {
+    // Nodes 0..2 on shelf (30%), nodes 3..9 past shelf right edge (70%)
+    const x = i <= 2 ? 600 - (2 - i) * seg : 604 + (i - 3) * seg * 0.2;
+    const y = i <= 2 ? 239 : 244 + (i - 3) * seg * 0.9;
+    heavyOverhang.nodes[i].x = x;
+    heavyOverhang.nodes[i].px = x;
+    heavyOverhang.nodes[i].y = y;
+    heavyOverhang.nodes[i].py = y;
+  }
+
+  let heavyLanded = false;
+  for (let i = 0; i < 360; i++) {
+    if (stepLoosePiece(heavyOverhang, 0.02, 600, 239, 1280, 800, [shelf])) {
+      heavyLanded = true;
+      break;
+    }
+  }
+  assert.equal(heavyLanded, true);
+  assert.equal(heavyOverhang.restingSurface, 'floor');
+  assert.equal(heavyOverhang.restingLedgeId, null);
+
+  // 2) Already-resting piece on shelf with >60% overhang wakes up and slips off to floor
+  const wokenPiece = createLoosePiece('overhang-wake', 'right', 600, 240, false, 144, 10, 0);
+  wokenPiece.phase = 'resting';
+  wokenPiece.restingSurface = 'ledge';
+  wokenPiece.restingLedgeId = 'search-well';
+  wokenPiece.restAgeSeconds = 1.2;
+  for (let i = 0; i < wokenPiece.nodes.length; i++) {
+    const x = i <= 2 ? 598 - (2 - i) * seg : 605 + (i - 3) * seg * 0.15;
+    const y = i <= 2 ? 240 : 246 + (i - 3) * seg * 0.9;
+    wokenPiece.nodes[i].x = x;
+    wokenPiece.nodes[i].px = x;
+    wokenPiece.nodes[i].y = y;
+    wokenPiece.nodes[i].py = y;
+  }
+
+  // First step must immediately wake it back into falling
+  stepLoosePiece(wokenPiece, 0.02, 600, 240, 1280, 800, [shelf]);
+  assert.equal(wokenPiece.phase, 'falling');
+  assert.equal(wokenPiece.restingSurface, null);
+
+  let wokenLanded = false;
+  for (let i = 0; i < 360; i++) {
+    if (stepLoosePiece(wokenPiece, 0.02, 600, 240, 1280, 800, [shelf])) {
+      wokenLanded = true;
+      break;
+    }
+  }
+  assert.equal(wokenLanded, true);
+  assert.equal(wokenPiece.restingSurface, 'floor');
+  assert.equal(wokenPiece.restingLedgeId, null);
+
+  // 3) Balanced 60% overhang (40% / 4 nodes squarely on shelf, 60% / 6 nodes hanging) holds cleanly
+  const balanced60 = createLoosePiece('overhang-60-hold', 'right', 600, 240, false, 144, 10, 0);
+  balanced60.phase = 'falling';
+  for (let i = 0; i < balanced60.nodes.length; i++) {
+    const x = i <= 3 ? 592 - (3 - i) * seg : 606 + (i - 4) * seg * 0.15;
+    const y = i <= 3 ? 239 : 245 + (i - 4) * seg * 0.9;
+    balanced60.nodes[i].x = x;
+    balanced60.nodes[i].px = x;
+    balanced60.nodes[i].y = y;
+    balanced60.nodes[i].py = y;
+  }
+  let holdLanded = false;
+  for (let i = 0; i < 200; i++) {
+    if (stepLoosePiece(balanced60, 0.02, 600, 239, 1280, 800, [shelf])) {
+      holdLanded = true;
+      break;
+    }
+  }
+  assert.equal(holdLanded, true);
+  assert.equal(balanced60.restingSurface, 'ledge');
+  assert.equal(balanced60.restingLedgeId, 'search-well');
+});
+
+test('shelf tinsel spreads smoothly across full ledge width and preserves proportions on resize', () => {
+  const shelf: TinselLedge = { id: 'search-well', left: 200, right: 800, top: 240 };
+  const piece = createLoosePiece('shelf-root', 'left', 460, 240, false, 120, 10, 0);
+  piece.phase = 'resting';
+  piece.restingSurface = 'ledge';
+  piece.restingLedgeId = 'search-well';
+  for (let i = 0; i < piece.nodes.length; i++) {
+    piece.nodes[i].x = 460 + i * 12;
+    piece.nodes[i].y = 240;
+  }
+
+  const strip = createShelfTinselFromPiece(piece, shelf);
+  assert.equal(strip.ledgeId, 'search-well');
+  assert.equal(strip.sourceSide, 'left');
+  assert.equal(strip.width, 600);
+  assert.equal(strip.spreading, true);
+  assert.ok(strip.gluedLeft > 200 && strip.gluedRight < 420);
+
+  // Partial spread advances monotonically toward [0, width]
+  const midActive = stepShelfTinselSpread(strip, TINSEL_SHELF_SPREAD_SECONDS * 0.4);
+  assert.equal(midActive, true);
+  assert.ok(strip.gluedLeft < 260);
+  assert.ok(strip.gluedRight > 368);
+
+  // Complete spread cleanly
+  for (let i = 0; i < 40; i++) {
+    stepShelfTinselSpread(strip, 0.03);
+  }
+  assert.equal(strip.spreading, false);
+  assert.equal(strip.gluedLeft, 0);
+  assert.equal(strip.gluedRight, 600);
+
+  // Proportional resize preserves relative anchors
+  strip.leftTail = createShelfPeeledTail('left', strip.width, 150);
+  stepShelfTinselSpread(strip, 0.016);
+  resizeShelfTinsel(strip, 900);
+  assert.equal(strip.width, 900);
+  assert.ok(Math.abs((strip.leftTail?.anchorOffset ?? 0) - 225) < 1);
+});
+
+test('shelf tinsel peels progressively from left and right edges and detaches at small glued span', () => {
+  const width = 420;
+  const leftTail = createShelfPeeledTail('left', width, 0);
+  let leftDetached = false;
+  for (let i = 0; i < 160; i++) {
+    const res = stepShelfPeeledTail(leftTail, width, width, 0.02, {
+      x: 60 + i * 12,
+      y: 120,
+    });
+    if (res.detachedNow) {
+      leftDetached = true;
+      break;
+    }
+  }
+  assert.equal(leftDetached, true);
+  assert.ok(width - leftTail.anchorOffset <= TINSEL_SHELF_DETACH_SPAN_PX + 0.5);
+
+  // Right-edge seam peel (grabNodeIdx = 1) peels smoothly inside shelf width and respects left boundary
+  const rightTail = createShelfPeeledTail('right', width, width);
+  const partialLeftBoundary = 180;
+  let rightDetached = false;
+  for (let i = 0; i < 160; i++) {
+    const res = stepShelfPeeledTail(
+      rightTail,
+      width,
+      partialLeftBoundary,
+      0.02,
+      {
+        x: Math.max(0, width - 60 - i * 8),
+        y: 90,
+      },
+      1
+    );
+    if (res.detachedNow) {
+      rightDetached = true;
+      break;
+    }
+  }
+  assert.equal(rightDetached, true);
+  assert.ok(rightTail.anchorOffset - partialLeftBoundary <= TINSEL_SHELF_DETACH_SPAN_PX + 0.5);
+});
+
+test('shelf tinsel simple pull deflection is 3x smaller than standard side tinsel pull', () => {
+  const sideChain = createTinselChain(600);
+  const shelfChain = createTinselChain(600);
+  for (let i = 0; i < 45; i++) {
+    stepTinselChain(sideChain, 0.016, { y: 300, rawDx: 120 });
+    stepTinselChain(shelfChain, 0.016, {
+      y: 300,
+      rawDx: 120,
+      maxPull: TINSEL_SHELF_MAX_PULL_PX,
+    });
+  }
+  const sideDx = sampleChainOffset(sideChain, 300);
+  const shelfDx = sampleChainOffset(shelfChain, 300);
+  assert.ok(shelfDx > 0 && shelfDx <= TINSEL_SHELF_MAX_PULL_PX + 0.5);
+  assert.ok(
+    Math.abs(shelfDx * 3 - sideDx) < 1.5,
+    `Expected shelf stretch (~${(sideDx / 3).toFixed(2)}) to be 1/3 of side stretch (${sideDx.toFixed(2)}), got ${shelfDx.toFixed(2)}`
+  );
+});
+
+
 
 

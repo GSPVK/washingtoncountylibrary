@@ -5,13 +5,16 @@ import {
   TINSEL_RESTORE_EVENT,
   emitTinselDropped,
   emitTinselPickedUp,
+  emitTinselShelfSnowClear,
   emitTinselState,
+  setTinselCoveredLedgeIds,
   setTinselMotionPoints,
   type TinselCleanedDetail,
   type TinselMotionPoint,
 } from '../engine/tinselEvents';
 import {
   applyPluckImpulse,
+  applyShelfTailImpulse,
   applyTailImpulse,
   BowFlightState,
   clearPersistedTinselState,
@@ -19,6 +22,8 @@ import {
   createBowFlightState,
   createLoosePiece,
   createPeeledTail,
+  createShelfPeeledTail,
+  createShelfTinselFromPiece,
   createSparkles,
   createTinselChain,
   createTinselTearState,
@@ -40,15 +45,21 @@ import {
   PersistedTinselSide,
   PersistedTinselState,
   pickupLoosePiece,
+  resizeShelfTinsel,
   resizeTinselChain,
   sampleChainOffset,
   sampleChainSlope,
   sampleChainVelocity,
   savePersistedTinselState,
   settleChain,
+  ShelfPeeledTail,
+  ShelfTinselEnd,
+  ShelfTinselStrip,
   stepBowFlight,
   stepLoosePiece,
   stepPeeledTail,
+  stepShelfPeeledTail,
+  stepShelfTinselSpread,
   stepSparkles,
   stepTinselChain,
   stepTinselWear,
@@ -57,6 +68,9 @@ import {
   TINSEL_PEEL_EDGE_HIT_PX,
   TINSEL_PLUCK_VELOCITY_FACTOR,
   TINSEL_REGROW_DELAY_MS,
+  TINSEL_SHELF_MAX_PULL_PX,
+  TINSEL_SHELF_PEEL_EDGE_HIT_PX,
+  TINSEL_SHELF_ROOT_SECONDS,
   TINSEL_TILE_HEIGHT,
   TinselChain,
   TinselDragState,
@@ -128,6 +142,25 @@ interface PeelDragState {
 interface SideTails {
   upper: PeeledTailState | null;
   lower: PeeledTailState | null;
+}
+
+interface ShelfDragState {
+  ledgeId: string;
+  x: number; // shelf-local X in [0..width]
+  rawDy: number; // cursorY - ledge.top
+  startCursorX: number;
+  startCursorY: number;
+  hasStretched: boolean;
+}
+
+interface ShelfPeelDragState {
+  ledgeId: string;
+  end: ShelfTinselEnd;
+  grabFrac: number;
+  startCursorX: number;
+  startCursorY: number;
+  startNodeX: number; // shelf-local X
+  startNodeY: number; // shelf-local Y
 }
 
 export function SilverRibbonBowSvg({ uid }: { uid: string }) {
@@ -276,6 +309,21 @@ export function PortalTinsel() {
   const cursorPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const starPathRef = useRef<Path2D | null>(null);
   const ledgeRectsRef = useRef<Map<string, TinselLedge>>(new Map());
+  const shelfStripsRef = useRef<ShelfTinselStrip[]>([]);
+  const shelfDragRef = useRef<ShelfDragState | null>(null);
+  const shelfPeelDragRef = useRef<ShelfPeelDragState | null>(null);
+  const lastShelfPluckRef = useRef<Map<string, number>>(new Map());
+  const shelfRootTimerRef = useRef<number | null>(null);
+  const idleSleepStartedAtRef = useRef<number>(0);
+
+  const syncCoveredLedges = useCallback(() => {
+    const ids = new Set<string>();
+    const strips = shelfStripsRef.current;
+    for (let i = 0; i < strips.length; i++) {
+      ids.add(strips[i].ledgeId);
+    }
+    setTinselCoveredLedgeIds(ids);
+  }, []);
 
   const getCarriedPiece = useCallback((): LooseTinselPiece | null => {
     const list = loosePiecesRef.current;
@@ -289,6 +337,13 @@ export function PortalTinsel() {
     for (const tails of [leftTailsRef.current, rightTailsRef.current]) {
       if (tails.upper && !tails.upper.detached && tails.upper.peeledLength > 1) return true;
       if (tails.lower && !tails.lower.detached && tails.lower.peeledLength > 1) return true;
+    }
+    const strips = shelfStripsRef.current;
+    for (let i = 0; i < strips.length; i++) {
+      const s = strips[i];
+      if (!ledgeRectsRef.current.has(s.ledgeId)) continue;
+      if (s.leftTail && !s.leftTail.detached && s.leftTail.peeledLength > 1) return true;
+      if (s.rightTail && !s.rightTail.detached && s.rightTail.peeledLength > 1) return true;
     }
     return false;
   }, []);
@@ -305,6 +360,23 @@ export function PortalTinsel() {
         hasViewportPiece = true;
       }
     }
+    let hasShelfStrip = false;
+    let hasActiveShelfTail = Boolean(shelfPeelDragRef.current || shelfDragRef.current);
+    const strips = shelfStripsRef.current;
+    for (let i = 0; i < strips.length; i++) {
+      const s = strips[i];
+      if (ledgeRectsRef.current.has(s.ledgeId) || ledgeRectsRef.current.size === 0) {
+        hasShelfStrip = true;
+      }
+      if (
+        s.spreading ||
+        isChainActive(s.chain) ||
+        (s.leftTail && !s.leftTail.detached && s.leftTail.active) ||
+        (s.rightTail && !s.rightTail.detached && s.rightTail.active)
+      ) {
+        hasActiveShelfTail = true;
+      }
+    }
     const hasActiveDanglingTail = (() => {
       if (peelDragRef.current) return true;
       for (const tails of [leftTailsRef.current, rightTailsRef.current]) {
@@ -312,9 +384,9 @@ export function PortalTinsel() {
           if (tail && !tail.detached && tail.active) return true;
         }
       }
-      return false;
+      return hasActiveShelfTail;
     })();
-    const needShelf = hasShelfPiece || hasVisibleDanglingTail();
+    const needShelf = hasShelfPiece || hasShelfStrip || hasVisibleDanglingTail();
     const needFixed =
       hasViewportPiece ||
       looseSparklesRef.current.length > 0 ||
@@ -379,6 +451,19 @@ export function PortalTinsel() {
           piece.landedX += dx;
           piece.landedY += dy;
         }
+      }
+    }
+
+    const strips = shelfStripsRef.current;
+    for (let i = 0; i < strips.length; i++) {
+      const strip = strips[i];
+      const curr = nextMap.get(strip.ledgeId);
+      if (!curr) continue;
+      strip.lastLedgeLeft = curr.left;
+      strip.lastLedgeTop = curr.top;
+      const newWidth = Math.max(40, curr.right - curr.left);
+      if (Math.abs(newWidth - strip.width) >= 1) {
+        resizeShelfTinsel(strip, newWidth);
       }
     }
 
@@ -532,18 +617,20 @@ export function PortalTinsel() {
         return;
       }
 
-      if (flight.offscreen || tear.phase === 'removed' || tails.upper?.detached) {
+      const regrowingBow = tear.phase === 'regrowing' && tear.gapTopY <= 1;
+      if (!regrowingBow && (flight.offscreen || tear.phase === 'removed' || tails.upper?.detached)) {
         el.style.display = 'none';
         el.style.opacity = '0';
         el.style.visibility = 'hidden';
         return;
       }
 
+      const wasFixedOrHidden = el.style.position === 'fixed' || el.style.display === 'none';
       el.style.display = '';
       el.style.position = 'absolute';
       el.style.zIndex = '16';
       el.style.visibility = 'visible';
-      if (reposition) {
+      if (reposition || wasFixedOrHidden) {
         const docX = (side === 'left' ? geom.leftX : geom.rightX) + window.scrollX;
         const docY = geom.topY + 2 * geom.scaleX + window.scrollY;
         el.style.left = `${docX}px`;
@@ -554,7 +641,7 @@ export function PortalTinsel() {
       const tiltDeg = Math.max(-13, Math.min(13, (slope * 0.45 + vx * 0.0009) * (180 / Math.PI)));
       el.style.width = `${size}px`;
       el.style.height = `${size}px`;
-      el.style.opacity = `${alpha}`;
+      el.style.opacity = `${regrowingBow ? alpha * tear.regrowProgress : alpha}`;
       el.style.transform = `translate(-50%, -32%) scaleX(${mirror}) rotate(${tiltDeg}deg)`;
     };
 
@@ -1032,6 +1119,166 @@ export function PortalTinsel() {
     [drawStars, drawStrandBatches, getGluedRanges]
   );
 
+  const drawHorizontalGluedStripContent = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      strip: ShelfTinselStrip,
+      ledgeLeft: number,
+      ledgeTop: number,
+      scaleX: number,
+      alpha: number
+    ) => {
+      const fromX = Math.max(0, strip.gluedLeft);
+      const toX = Math.min(strip.width, strip.gluedRight);
+      if (toX - fromX <= 1.5) return;
+
+      if (!starPathRef.current && typeof Path2D !== 'undefined') {
+        starPathRef.current = new Path2D(HOLLOW_STAR_SVG_PATH);
+      }
+      const starPath = starPathRef.current;
+      const chain = strip.chain;
+      const firstTileIdx = Math.floor(fromX / TINSEL_TILE_HEIGHT) - 1;
+      const lastTileIdx = Math.ceil(toX / TINSEL_TILE_HEIGHT) + 1;
+
+      const drawHorizStars = (stars: typeof FOIL_STARS) => {
+        ctx.globalAlpha = alpha;
+        for (let tIdx = firstTileIdx; tIdx <= lastTileIdx; tIdx++) {
+          const tileStart = tIdx * TINSEL_TILE_HEIGHT;
+          for (let sIdx = 0; sIdx < stars.length; sIdx++) {
+            const star = stars[sIdx];
+            const localX = tileStart + star.yInTile;
+            if (localX < fromX || localX > toX) continue;
+            const stemLocalX = tileStart + star.stemYInTile;
+            const dyStar = sampleChainOffset(chain, localX);
+            const dyStem = sampleChainOffset(chain, stemLocalX);
+            const slope = sampleChainSlope(chain, localX);
+            const vy = sampleChainVelocity(chain, localX);
+            const invLen = 1 / Math.hypot(1, slope);
+            const ux = invLen;
+            const uy = slope * invLen;
+            const nx = -uy;
+            const ny = ux;
+
+            const xTip = ledgeLeft + localX + nx * star.xOffset * scaleX;
+            const yTip = ledgeTop + dyStar + ny * star.xOffset * scaleX;
+            const xStemBase = ledgeLeft + stemLocalX + nx * star.stemXOffset * scaleX;
+            const yStemBase = ledgeTop + dyStem + ny * star.stemXOffset * scaleX;
+
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(xStemBase, yStemBase);
+            ctx.lineTo(xTip, yTip);
+            ctx.strokeStyle = '#a8551a';
+            ctx.lineWidth = 1.05 * scaleX;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(xStemBase, yStemBase);
+            ctx.lineTo(xTip, yTip);
+            ctx.strokeStyle = 'rgba(255, 240, 210, 0.62)';
+            ctx.lineWidth = 0.42 * scaleX;
+            ctx.stroke();
+
+            if (starPath) {
+              const wobble = Math.max(-0.42, Math.min(0.42, vy * 0.002));
+              const rot = Math.atan2(uy, ux) - Math.PI / 2 + star.rot + wobble;
+              ctx.save();
+              ctx.translate(xTip, yTip);
+              ctx.rotate(rot);
+              ctx.scale(star.scale * scaleX, star.scale * scaleX);
+              ctx.fillStyle = star.fill;
+              ctx.fill(starPath, 'evenodd');
+              ctx.strokeStyle = star.stroke;
+              ctx.lineWidth = 0.62;
+              ctx.lineJoin = 'round';
+              ctx.stroke(starPath);
+              ctx.restore();
+            }
+          }
+        }
+      };
+
+      const drawHorizBatches = (batches: StrandBatch[]) => {
+        ctx.lineCap = 'round';
+        for (let b = 0; b < batches.length; b++) {
+          const batch = batches[b];
+          ctx.lineWidth = batch.width * scaleX;
+          ctx.beginPath();
+          for (let tIdx = firstTileIdx; tIdx <= lastTileIdx; tIdx++) {
+            const tileStart = tIdx * TINSEL_TILE_HEIGHT;
+            for (let sIdx = 0; sIdx < batch.strands.length; sIdx++) {
+              const s = batch.strands[sIdx];
+              const localX = tileStart + s.yInTile;
+              if (localX < fromX || localX > toX) continue;
+              const dy = sampleChainOffset(chain, localX);
+              const slope = sampleChainSlope(chain, localX);
+              const invLen = 1 / Math.hypot(1, slope);
+              const ux = invLen;
+              const uy = slope * invLen;
+              const nx = -uy;
+              const ny = ux;
+              const x1 = ledgeLeft + localX;
+              const y1 = ledgeTop + dy;
+              const x2 = x1 + ux * s.dy * scaleX + nx * s.side * s.reach * scaleX;
+              const y2 = y1 + uy * s.dy * scaleX + ny * s.side * s.reach * scaleX;
+              ctx.moveTo(x1, y1);
+              ctx.lineTo(x2, y2);
+            }
+          }
+          ctx.strokeStyle = batch.color;
+          ctx.stroke();
+        }
+      };
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      drawHorizStars(BACK_STARS);
+
+      ctx.beginPath();
+      ctx.moveTo(ledgeLeft + fromX, ledgeTop + sampleChainOffset(chain, fromX));
+      for (let i = 0; i < chain.nodes.length; i++) {
+        const node = chain.nodes[i];
+        if (node.y <= fromX || node.y >= toX) continue;
+        ctx.lineTo(ledgeLeft + node.y, ledgeTop + node.dx);
+      }
+      ctx.lineTo(ledgeLeft + toX, ledgeTop + sampleChainOffset(chain, toX));
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#3f1b07';
+      ctx.lineWidth = 4.0 * scaleX;
+      ctx.stroke();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = '#e59936';
+      ctx.lineWidth = 1.35 * scaleX;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      drawHorizBatches(UNDER_BATCHES);
+      drawHorizBatches(MID_BATCHES);
+      drawHorizBatches(WISP_BATCHES);
+      drawHorizStars(FRONT_STARS);
+
+      ctx.fillStyle = 'rgba(255, 246, 228, 0.78)';
+      ctx.beginPath();
+      for (let tIdx = firstTileIdx; tIdx <= lastTileIdx; tIdx++) {
+        const tileStart = tIdx * TINSEL_TILE_HEIGHT;
+        for (let g = 0; g < GLINT_Y_OFFSETS.length; g++) {
+          const localX = tileStart + GLINT_Y_OFFSETS[g];
+          if (localX < fromX || localX > toX) continue;
+          const dy = sampleChainOffset(chain, localX);
+          const gx = ledgeLeft + localX;
+          const gy = ledgeTop + dy + GLINT_X_OFFSETS[g] * 0.72 * scaleX;
+          const r = 0.7 * scaleX;
+          ctx.moveTo(gx + r, gy);
+          ctx.arc(gx, gy, r, 0, Math.PI * 2);
+        }
+      }
+      ctx.fill();
+      ctx.restore();
+    },
+    []
+  );
+
   // Document-absolute shelf canvas: renders shelf-resting pieces & dangling tails locked to DOM shelves with ZERO scroll lag!
   const drawShelfCanvas = useCallback(
     (geom: ShellGeometry) => {
@@ -1041,13 +1288,42 @@ export function PortalTinsel() {
       const scrollX = window.scrollX;
       const scrollY = window.scrollY;
       const docClientW = document.documentElement.clientWidth || window.innerWidth;
-      const docLeft = Math.max(0, Math.floor(geom.shellRect.left + scrollX - 140));
-      const docRight = Math.min(
+      let docLeft = Math.max(0, Math.floor(geom.shellRect.left + scrollX - 140));
+      let docRight = Math.min(
         docClientW + scrollX,
         Math.ceil(geom.shellRect.right + scrollX + 140)
       );
-      const docTop = Math.max(0, Math.floor(geom.shellRect.top + scrollY - 50));
-      const docBottom = Math.ceil(geom.shellRect.bottom + scrollY + 18);
+      let docTop = Math.max(0, Math.floor(geom.shellRect.top + scrollY - 50));
+      let docBottom = Math.ceil(geom.shellRect.bottom + scrollY + 18);
+
+      const pieces = loosePiecesRef.current;
+      for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i];
+        if (p.phase !== 'resting' || p.restingSurface !== 'ledge') continue;
+        for (let k = 0; k < p.nodes.length; k++) {
+          const nd = p.nodes[k];
+          docLeft = Math.max(0, Math.min(docLeft, Math.floor(nd.x + scrollX - 32)));
+          docRight = Math.min(docClientW + scrollX, Math.max(docRight, Math.ceil(nd.x + scrollX + 32)));
+          docTop = Math.max(0, Math.min(docTop, Math.floor(nd.y + scrollY - 32)));
+          docBottom = Math.max(docBottom, Math.ceil(nd.y + scrollY + 32));
+        }
+      }
+
+      const strips = shelfStripsRef.current;
+      for (let i = 0; i < strips.length; i++) {
+        const s = strips[i];
+        const l = ledgeRectsRef.current.get(s.ledgeId);
+        if (!l) continue;
+        const tailHang = Math.max(
+          140,
+          s.leftTail && !s.leftTail.detached ? s.leftTail.peeledLength + 40 : 0,
+          s.rightTail && !s.rightTail.detached ? s.rightTail.peeledLength + 40 : 0
+        );
+        docLeft = Math.max(0, Math.min(docLeft, Math.floor(l.left + scrollX - 36)));
+        docRight = Math.min(docClientW + scrollX, Math.max(docRight, Math.ceil(l.right + scrollX + 36)));
+        docTop = Math.max(0, Math.min(docTop, Math.floor(l.top + scrollY - 40)));
+        docBottom = Math.max(docBottom, Math.ceil(l.top + scrollY + tailHang));
+      }
 
       const cssW = Math.max(1, docRight - docLeft);
       const cssH = Math.max(1, docBottom - docTop);
@@ -1113,7 +1389,6 @@ export function PortalTinsel() {
       }
 
       // 2. All shelf-resting pieces (pixel-locked to DOM shelves)
-      const pieces = loosePiecesRef.current;
       for (let i = 0; i < pieces.length; i++) {
         const piece = pieces[i];
         if (piece.phase !== 'resting' || piece.restingSurface !== 'ledge') continue;
@@ -1130,8 +1405,46 @@ export function PortalTinsel() {
           piece.opacity
         );
       }
+
+      // 3. Horizontal Shelf Tinsel Strips + resting peeled shelf tails (pixel-locked to DOM shelves)
+      const activeShelfDragId = overlayMountedForActive ? shelfDragRef.current?.ledgeId ?? null : null;
+      const activeShelfPeel = shelfPeelDragRef.current;
+      for (let i = 0; i < strips.length; i++) {
+        const strip = strips[i];
+        const ledge = ledgeRectsRef.current.get(strip.ledgeId);
+        if (!ledge) continue;
+        const lLeft = ledge.left - originViewportX;
+        const lTop = ledge.top - originViewportY;
+        const stripOnOverlay =
+          overlayMountedForActive &&
+          (activeShelfDragId === strip.ledgeId || strip.spreading || isChainActive(strip.chain));
+        if (!stripOnOverlay) {
+          drawHorizontalGluedStripContent(ctx, strip, lLeft, lTop, geom.scaleX, ACTIVE_ALPHA);
+        }
+        for (const end of ['left', 'right'] as const) {
+          const tail = end === 'left' ? strip.leftTail : strip.rightTail;
+          if (!tail || tail.detached || tail.peeledLength <= 1) continue;
+          const renderedOnOverlay =
+            overlayMountedForActive &&
+            ((activeShelfPeel?.ledgeId === strip.ledgeId && activeShelfPeel?.end === end) ||
+              tail.active);
+          if (renderedOnOverlay) continue;
+          drawRibbonAlongNodes(
+            ctx,
+            tail.nodes,
+            tail.peeledLength,
+            tail.segmentLen,
+            lLeft,
+            lTop,
+            strip.sourceSide,
+            geom.scaleX,
+            starPath,
+            ACTIVE_ALPHA
+          );
+        }
+      }
     },
-    [drawRibbonAlongNodes]
+    [drawHorizontalGluedStripContent, drawRibbonAlongNodes]
   );
 
   // Full-viewport overlay: renders carried / falling / floor-resting pieces & sparkles (and shelf fallback before shelfCanvas mounts)
@@ -1239,6 +1552,51 @@ export function PortalTinsel() {
         }
       }
 
+      // 1c. Active/animating shelf strips & swinging shelf peeled tails (never clip)
+      const strips = shelfStripsRef.current;
+      const activeShelfDragId = shelfDragRef.current?.ledgeId ?? null;
+      const activeShelfPeel = shelfPeelDragRef.current;
+      for (let i = 0; i < strips.length; i++) {
+        const strip = strips[i];
+        const ledge = ledgeRectsRef.current.get(strip.ledgeId);
+        if (!ledge) continue;
+        if (
+          !shelfCanvasMounted ||
+          activeShelfDragId === strip.ledgeId ||
+          strip.spreading ||
+          isChainActive(strip.chain)
+        ) {
+          drawHorizontalGluedStripContent(
+            ctx,
+            strip,
+            ledge.left,
+            ledge.top,
+            geom.scaleX,
+            ACTIVE_ALPHA
+          );
+        }
+        for (const end of ['left', 'right'] as const) {
+          const tail = end === 'left' ? strip.leftTail : strip.rightTail;
+          if (!tail || tail.detached || tail.peeledLength <= 1) continue;
+          const isPeeling =
+            activeShelfPeel?.ledgeId === strip.ledgeId && activeShelfPeel?.end === end;
+          if (!shelfCanvasMounted || isPeeling || tail.active) {
+            drawRibbonAlongNodes(
+              ctx,
+              tail.nodes,
+              tail.peeledLength,
+              tail.segmentLen,
+              ledge.left,
+              ledge.top,
+              strip.sourceSide,
+              geom.scaleX,
+              starPath,
+              ACTIVE_ALPHA
+            );
+          }
+        }
+      }
+
       // 2. Viewport-space loose pieces (carried / falling / floor-resting)
       const pieces = loosePiecesRef.current;
       for (let i = 0; i < pieces.length; i++) {
@@ -1263,7 +1621,7 @@ export function PortalTinsel() {
       // 3. Overlay sparkles
       drawSparkles(ctx, looseSparklesRef.current, 0, vh);
     },
-    [drawGluedStripContent, drawRibbonAlongNodes, drawSparkles]
+    [drawGluedStripContent, drawHorizontalGluedStripContent, drawRibbonAlongNodes, drawSparkles]
   );
 
   // Side canvases draw static glued strips (active drag/peel is promoted to the full-viewport overlay so it never clips)
@@ -1318,6 +1676,9 @@ export function PortalTinsel() {
       if (!geom) return;
       syncChainHeights(geom.height);
       hydrateFromStorage(geom.height);
+      if (repositionBows) {
+        readLedgesAndSyncRestingPieces();
+      }
 
       const activeDragSide = overlayCanvasRef.current ? dragRef.current?.side ?? null : null;
       renderSideCanvas(
@@ -1355,6 +1716,7 @@ export function PortalTinsel() {
       drawShelfCanvas,
       getGeometry,
       hydrateFromStorage,
+      readLedgesAndSyncRestingPieces,
       renderSideCanvas,
       syncBowTransforms,
       syncChainHeights,
@@ -1389,29 +1751,94 @@ export function PortalTinsel() {
   }, []);
 
   const scheduleRegrow = useCallback(
-    (side: TinselSide, wake: () => void) => {
+    (side: TinselSide, wake: () => void, allowPeelRestore = false) => {
       cancelRegrow(side);
       const tear = side === 'left' ? leftTearRef.current : rightTearRef.current;
-      // Only auto-regrow a simple middle tear; peeling cancels regrow permanently until Restore Tinsel
-      if (tear.phase !== 'torn') return;
+      const canRegrow =
+        tear.phase === 'torn' ||
+        (allowPeelRestore && (tear.phase === 'peeling' || tear.phase === 'removed'));
+      if (!canRegrow) return;
       regrowTimersRef.current[side] = window.setTimeout(() => {
         regrowTimersRef.current[side] = null;
         const current = side === 'left' ? leftTearRef.current : rightTearRef.current;
+        const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
+        const bowFlight = side === 'left' ? leftBowFlightRef.current : rightBowFlightRef.current;
+        const chain = side === 'left' ? leftChainRef.current : rightChainRef.current;
         if (current.phase === 'torn') {
           current.phase = 'regrowing';
           current.regrowProgress = 0;
           const midY = (current.gapTopY + current.gapBottomY) / 2;
           spawnSparklesAt(side, midY, 5, 0);
           wake();
+          return;
+        }
+        if (allowPeelRestore && (current.phase === 'peeling' || current.phase === 'removed')) {
+          if (current.phase === 'removed' || (tails.upper?.detached && tails.lower?.detached)) {
+            current.gapTopY = 0;
+            current.gapBottomY = chain.height;
+            tails.upper = null;
+            tails.lower = null;
+            bowFlight.active = false;
+            bowFlight.offscreen = false;
+          } else if (tails.upper?.detached && !tails.lower?.detached) {
+            current.gapTopY = 0;
+            current.gapBottomY = tails.lower
+              ? Math.max(current.gapBottomY, tails.lower.anchorY)
+              : Math.max(40, tails.upper.origEdgeY);
+            tails.upper = null;
+            tails.lower = null;
+            bowFlight.active = false;
+            bowFlight.offscreen = false;
+          } else if (tails.lower?.detached && !tails.upper?.detached) {
+            current.gapTopY = tails.upper
+              ? Math.min(current.gapTopY, tails.upper.anchorY)
+              : Math.max(0, tails.lower.origEdgeY);
+            current.gapBottomY = chain.height;
+            tails.upper = null;
+            tails.lower = null;
+          } else {
+            current.gapTopY = tails.upper
+              ? Math.min(current.gapTopY, tails.upper.anchorY)
+              : current.gapTopY;
+            current.gapBottomY = tails.lower
+              ? Math.max(current.gapBottomY, tails.lower.anchorY)
+              : current.gapBottomY;
+            tails.upper = null;
+            tails.lower = null;
+          }
+          current.phase = 'regrowing';
+          current.regrowProgress = 0;
+          const midY = (current.gapTopY + current.gapBottomY) / 2;
+          spawnSparklesAt(side, midY, 7, 0);
+          persistCurrentState();
+          syncOverlayVisibility();
+          wake();
         }
       }, TINSEL_REGROW_DELAY_MS);
     },
-    [cancelRegrow, spawnSparklesAt]
+    [cancelRegrow, persistCurrentState, spawnSparklesAt, syncOverlayVisibility]
   );
 
   const tickRef = useRef<(now: number) => void>(() => {});
 
   const ensureAnimating = useCallback(() => {
+    if (shelfRootTimerRef.current !== null) {
+      window.clearTimeout(shelfRootTimerRef.current);
+      shelfRootTimerRef.current = null;
+    }
+    if (rafRef.current === null && idleSleepStartedAtRef.current > 0) {
+      const sleptSec = Math.max(0, (performance.now() - idleSleepStartedAtRef.current) / 1000);
+      idleSleepStartedAtRef.current = 0;
+      if (sleptSec > 0) {
+        const list = loosePiecesRef.current;
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i];
+          if (p.phase === 'resting' && p.restingSurface === 'ledge' && !p.fadingOut) {
+            p.restAgeSeconds += sleptSec;
+          }
+        }
+      }
+    }
     if (rafRef.current === null) {
       lastFrameTimeRef.current = performance.now();
       rafRef.current = window.requestAnimationFrame((t) => tickRef.current(t));
@@ -1559,7 +1986,13 @@ export function PortalTinsel() {
     piece.phase = 'falling';
     piece.restAgeSeconds = 0;
     piece.floorContactSeconds = 0;
-    if (!dragRef.current && !peelDragRef.current && document.body.style.cursor === 'grabbing') {
+    if (
+      !dragRef.current &&
+      !peelDragRef.current &&
+      !shelfDragRef.current &&
+      !shelfPeelDragRef.current &&
+      document.body.style.cursor === 'grabbing'
+    ) {
       document.body.style.cursor = '';
     }
     ensureAnimating();
@@ -1568,6 +2001,11 @@ export function PortalTinsel() {
   const restoreAllTinsel = useCallback(() => {
     cancelRegrow('left');
     cancelRegrow('right');
+    if (shelfRootTimerRef.current !== null) {
+      window.clearTimeout(shelfRootTimerRef.current);
+      shelfRootTimerRef.current = null;
+    }
+    idleSleepStartedAtRef.current = 0;
     for (const timer of fallbackTimersRef.current.values()) {
       window.clearTimeout(timer);
     }
@@ -1576,6 +2014,8 @@ export function PortalTinsel() {
     clearPersistedTinselState();
     dragRef.current = null;
     peelDragRef.current = null;
+    shelfDragRef.current = null;
+    shelfPeelDragRef.current = null;
     setDraggingSide(null);
     document.body.style.cursor = '';
 
@@ -1588,6 +2028,8 @@ export function PortalTinsel() {
     settleChain(leftChainRef.current);
     settleChain(rightChainRef.current);
     loosePiecesRef.current = [];
+    shelfStripsRef.current = [];
+    syncCoveredLedges();
     setTinselMotionPoints([]);
     syncOverlayVisibility();
 
@@ -1596,10 +2038,171 @@ export function PortalTinsel() {
     emitTinselState({ damaged: false });
     renderFrame(true);
     ensureAnimating();
-  }, [cancelRegrow, ensureAnimating, renderFrame, spawnSparklesAt, syncOverlayVisibility]);
+  }, [cancelRegrow, ensureAnimating, renderFrame, spawnSparklesAt, syncCoveredLedges, syncOverlayVisibility]);
+
+  const detachShelfStripToCarried = useCallback(
+    (strip: ShelfTinselStrip, cursorX: number, cursorY: number) => {
+      if (shelfDragRef.current?.ledgeId === strip.ledgeId) {
+        shelfDragRef.current = null;
+      }
+      if (shelfPeelDragRef.current?.ledgeId === strip.ledgeId) {
+        shelfPeelDragRef.current = null;
+      }
+      if (document.body.style.cursor === 'grabbing') {
+        document.body.style.cursor = '';
+      }
+
+      const idx = shelfStripsRef.current.indexOf(strip);
+      if (idx >= 0) {
+        shelfStripsRef.current.splice(idx, 1);
+      }
+      syncCoveredLedges();
+
+      const gluedSpan = Math.max(0, strip.gluedRight - strip.gluedLeft);
+      const leftPeeled =
+        strip.leftTail && !strip.leftTail.detached ? strip.leftTail.peeledLength : 0;
+      const rightPeeled =
+        strip.rightTail && !strip.rightTail.detached ? strip.rightTail.peeledLength : 0;
+      const totalLen = Math.min(280, Math.max(96, gluedSpan + leftPeeled + rightPeeled));
+
+      pieceCounterRef.current += 1;
+      const pieceId = `tinsel-shelf-${strip.ledgeId}-${pieceCounterRef.current}`;
+      loosePiecesRef.current.push(
+        createLoosePiece(
+          pieceId,
+          strip.sourceSide,
+          cursorX,
+          cursorY,
+          false,
+          totalLen,
+          12,
+          0,
+          'piece'
+        )
+      );
+
+      const midX = strip.lastLedgeLeft + (strip.gluedLeft + strip.gluedRight) * 0.5;
+      looseSparklesRef.current = looseSparklesRef.current.concat(
+        createSparkles(cursorX, cursorY, 7, 0),
+        createSparkles(midX, strip.lastLedgeTop, 5, 0)
+      );
+      syncOverlayVisibility();
+      ensureAnimating();
+    },
+    [ensureAnimating, syncCoveredLedges, syncOverlayVisibility]
+  );
+
+  const findShelfPeelHit = useCallback(
+    (
+      strip: ShelfTinselStrip,
+      ledge: TinselLedge,
+      clientX: number,
+      clientY: number
+    ): { end: ShelfTinselEnd; nodeIdx: number; dist: number } | null => {
+      const localX = clientX - ledge.left;
+      const localY = clientY - ledge.top;
+      let best: { end: ShelfTinselEnd; nodeIdx: number; dist: number } | null = null;
+      for (const end of ['left', 'right'] as const) {
+        const tail = end === 'left' ? strip.leftTail : strip.rightTail;
+        if (!tail || tail.detached || tail.peeledLength <= 1) continue;
+        let bestDist = Math.hypot(localX - tail.anchorOffset, localY);
+        let bestIdx = 0;
+        for (let i = 1; i < tail.nodes.length; i++) {
+          const d = Math.hypot(localX - tail.nodes[i].x, localY - tail.nodes[i].y);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        if (bestDist <= TINSEL_PEEL_EDGE_HIT_PX && (!best || bestDist < best.dist)) {
+          best = { end, nodeIdx: bestIdx, dist: bestDist };
+        }
+      }
+      return best;
+    },
+    []
+  );
+
+  const findShelfStripHit = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      target: EventTarget | null
+    ): { strip: ShelfTinselStrip; ledge: TinselLedge; localX: number } | null => {
+      const isInteractiveTarget =
+        target instanceof Element &&
+        Boolean(target.closest('button, a, input, select, textarea, [role="button"], [role="tab"]'));
+      const strips = shelfStripsRef.current;
+      for (let i = 0; i < strips.length; i++) {
+        const strip = strips[i];
+        const ledge = ledgeRectsRef.current.get(strip.ledgeId);
+        if (!ledge) continue;
+        const localX = clientX - ledge.left;
+        if (localX < strip.gluedLeft - 10 || localX > strip.gluedRight + 10) continue;
+        const clampedX = Math.max(0, Math.min(strip.width, localX));
+        const dy = sampleChainOffset(strip.chain, clampedX);
+        const relY = clientY - (ledge.top + dy);
+        if (relY < -11 || relY > 10) continue;
+        if (clientY > ledge.top + 4 && isInteractiveTarget) continue;
+        return { strip, ledge, localX };
+      }
+      return null;
+    },
+    []
+  );
+
+  const startShelfPeelDrag = useCallback(
+    (
+      strip: ShelfTinselStrip,
+      end: ShelfTinselEnd,
+      e: PointerEvent | React.PointerEvent,
+      grabbedNodeIdx?: number
+    ) => {
+      const tail = end === 'left' ? strip.leftTail : strip.rightTail;
+      let grabFrac = 0;
+      let startNodeX = tail ? tail.anchorOffset : end === 'left' ? 0 : strip.width;
+      let startNodeY = 0;
+      if (tail && tail.nodes.length >= 2 && typeof grabbedNodeIdx === 'number' && grabbedNodeIdx >= 1) {
+        const clampedIdx = Math.max(1, Math.min(tail.nodes.length - 1, grabbedNodeIdx));
+        grabFrac = clampedIdx / (tail.nodes.length - 1);
+        startNodeX = tail.nodes[clampedIdx].x;
+        startNodeY = tail.nodes[clampedIdx].y;
+      }
+      shelfPeelDragRef.current = {
+        ledgeId: strip.ledgeId,
+        end,
+        grabFrac,
+        startCursorX: e.clientX,
+        startCursorY: e.clientY,
+        startNodeX,
+        startNodeY,
+      };
+      cursorPosRef.current = { x: e.clientX, y: e.clientY };
+      if (e.pointerType === 'mouse') {
+        document.body.style.cursor = 'grabbing';
+      }
+      looseSparklesRef.current = looseSparklesRef.current.concat(
+        createSparkles(
+          strip.lastLedgeLeft + (tail ? tail.anchorOffset : startNodeX),
+          strip.lastLedgeTop,
+          3,
+          end === 'left' ? -30 : 30
+        )
+      );
+      syncOverlayVisibility();
+      ensureAnimating();
+    },
+    [ensureAnimating, syncOverlayVisibility]
+  );
 
   const tick = useCallback(
     (now: number) => {
+      if (shelfRootTimerRef.current !== null) {
+        window.clearTimeout(shelfRootTimerRef.current);
+        shelfRootTimerRef.current = null;
+      }
+      idleSleepStartedAtRef.current = 0;
+
       const dt = lastFrameTimeRef.current
         ? Math.min(0.032, (now - lastFrameTimeRef.current) / 1000)
         : 0.016;
@@ -1652,7 +2255,8 @@ export function PortalTinsel() {
         }
       }
 
-      // Smooth fade-in once 5s post-cleanup timer finishes (only when not peeled)
+      // Smooth fade-in once 5s post-cleanup timer finishes (including restored peeled/removed sides)
+      let completedAnyRegrow = false;
       for (const side of ['left', 'right'] as const) {
         const tear = side === 'left' ? leftTearRef.current : rightTearRef.current;
         if (tear.phase === 'regrowing') {
@@ -1660,20 +2264,26 @@ export function PortalTinsel() {
           if (tear.regrowProgress >= 1) {
             tear.phase = 'intact';
             tear.wearSeconds = 0;
+            tear.gapTopY = 0;
+            tear.gapBottomY = 0;
             tear.regrowProgress = 1;
             const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
             tails.upper = null;
             tails.lower = null;
+            completedAnyRegrow = true;
           }
         }
       }
+      if (completedAnyRegrow) {
+        persistCurrentState();
+        if (geom) syncBowTransforms(geom, true);
+        syncOverlayVisibility();
+      }
 
-      // Step dangling / peeling tails
+      // Step dangling / peeling tails on vertical sides
       let tailsActive = false;
       for (const side of ['left', 'right'] as const) {
         const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
-        const restEdgeX = geom ? (side === 'left' ? geom.leftX : geom.rightX) : 0;
-        const stripTopY = geom ? geom.topY : 0;
         for (const end of ['upper', 'lower'] as const) {
           const tail = tails[end];
           if (!tail || tail.detached) continue;
@@ -1707,25 +2317,6 @@ export function PortalTinsel() {
         }
       }
 
-      let hasActiveTailNow = Boolean(peelDragRef.current);
-      if (!hasActiveTailNow) {
-        for (const side of ['left', 'right'] as const) {
-          const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
-          for (const end of ['upper', 'lower'] as const) {
-            const tail = tails[end];
-            if (tail && !tail.detached && tail.active) {
-              hasActiveTailNow = true;
-              break;
-            }
-          }
-          if (hasActiveTailNow) break;
-        }
-      }
-      if (activeTailVisibilityRef.current !== hasActiveTailNow) {
-        activeTailVisibilityRef.current = hasActiveTailNow;
-        syncOverlayVisibility();
-      }
-
       // Step flying silver bows
       const leftBowFlying = stepBowFlight(
         leftBowFlightRef.current,
@@ -1741,13 +2332,14 @@ export function PortalTinsel() {
       );
 
       // Step ALL loose carried / falling / resting pieces against shelves and floor
-      const { ledges } = readLedgesAndSyncRestingPieces();
+      const { ledges, wokeAny } = readLedgesAndSyncRestingPieces();
       let anyLooseAnimating = false;
       const pieces = loosePiecesRef.current;
       let removedAnyPiece = false;
-      let surfaceTransitioned = false;
+      let surfaceTransitioned = wokeAny;
       for (let i = pieces.length - 1; i >= 0; i--) {
         const piece = pieces[i];
+        const prevPhase = piece.phase;
         const justLanded = stepLoosePiece(
           piece,
           dt,
@@ -1757,6 +2349,9 @@ export function PortalTinsel() {
           window.innerHeight,
           ledges
         );
+        if (piece.phase !== prevPhase) {
+          surfaceTransitioned = true;
+        }
         if (justLanded) {
           surfaceTransitioned = true;
           const surface = piece.restingSurface === 'ledge' ? 'ledge' : 'floor';
@@ -1787,6 +2382,40 @@ export function PortalTinsel() {
             fallbackTimersRef.current.set(piece.id, timerId);
           }
         }
+
+        // Shelf rooting: after 5s motionless on a free shelf, smoothly stretch across the full shelf and regrow source side
+        if (
+          !piece.fadingOut &&
+          piece.phase === 'resting' &&
+          piece.restingSurface === 'ledge' &&
+          piece.restingLedgeId &&
+          piece.restAgeSeconds >= TINSEL_SHELF_ROOT_SECONDS &&
+          !shelfStripsRef.current.some((s) => s.ledgeId === piece.restingLedgeId)
+        ) {
+          const currLedge = ledges.find((l) => l.id === piece.restingLedgeId);
+          if (currLedge) {
+            const newStrip = createShelfTinselFromPiece(piece, currLedge);
+            shelfStripsRef.current.push(newStrip);
+            const fallbackTimer = fallbackTimersRef.current.get(piece.id);
+            if (fallbackTimer !== undefined) {
+              window.clearTimeout(fallbackTimer);
+              fallbackTimersRef.current.delete(piece.id);
+            }
+            pieces.splice(i, 1);
+            removedAnyPiece = true;
+            surfaceTransitioned = true;
+            syncCoveredLedges();
+            emitTinselShelfSnowClear({ ledgeId: currLedge.id });
+            const midX =
+              currLedge.left + (newStrip.startLeftOffset + newStrip.startRightOffset) * 0.5;
+            looseSparklesRef.current = looseSparklesRef.current.concat(
+              createSparkles(midX, currLedge.top, 8, 0)
+            );
+            scheduleRegrow(piece.side, ensureAnimating, true);
+            continue;
+          }
+        }
+
         if (piece.fadingOut && piece.opacity <= 0.01) {
           pieces.splice(i, 1);
           removedAnyPiece = true;
@@ -1798,7 +2427,148 @@ export function PortalTinsel() {
           anyLooseAnimating = true;
         }
       }
+
+      // Step anchored horizontal shelf tinsel strips (smooth spread, spring wiggle, left/right edge peeling)
+      let shelfAnimating = false;
+      const shelfDrag = shelfDragRef.current;
+      const shelfPeelDrag = shelfPeelDragRef.current;
+      const strips = shelfStripsRef.current;
+      for (let sIdx = strips.length - 1; sIdx >= 0; sIdx--) {
+        const strip = strips[sIdx];
+        const currLedge = ledges.find((l) => l.id === strip.ledgeId);
+        if (currLedge) {
+          strip.lastLedgeLeft = currLedge.left;
+          strip.lastLedgeTop = currLedge.top;
+        }
+        const spreadingNow = stepShelfTinselSpread(strip, dt);
+        if (spreadingNow) {
+          shelfAnimating = true;
+        }
+
+        stepTinselChain(
+          strip.chain,
+          dt,
+          shelfDrag && shelfDrag.ledgeId === strip.ledgeId
+            ? { y: shelfDrag.x, rawDx: shelfDrag.rawDy, maxPull: TINSEL_SHELF_MAX_PULL_PX }
+            : null
+        );
+        if (isChainActive(strip.chain)) {
+          shelfAnimating = true;
+        }
+
+        let detachedStrip = false;
+        for (const end of ['left', 'right'] as const) {
+          const tail = end === 'left' ? strip.leftTail : strip.rightTail;
+          if (!tail || tail.detached) continue;
+          const isPeelingThis =
+            shelfPeelDrag?.ledgeId === strip.ledgeId && shelfPeelDrag?.end === end;
+          const grabNodeIdx =
+            isPeelingThis && shelfPeelDrag
+              ? tail.nodes.length >= 2
+                ? shelfPeelDrag.grabFrac >= 0.99
+                  ? tail.nodes.length - 1
+                  : Math.max(
+                      1,
+                      Math.min(
+                        tail.nodes.length - 1,
+                        Math.round(shelfPeelDrag.grabFrac * (tail.nodes.length - 1))
+                      )
+                    )
+                : 1
+              : undefined;
+          const otherBoundaryOffset =
+            end === 'left'
+              ? strip.rightTail && !strip.rightTail.detached
+                ? strip.rightTail.anchorOffset
+                : strip.width
+              : strip.leftTail && !strip.leftTail.detached
+                ? strip.leftTail.anchorOffset
+                : 0;
+          const target =
+            isPeelingThis && currLedge && shelfPeelDrag
+              ? {
+                  x: shelfPeelDrag.startNodeX + (cursorPosRef.current.x - shelfPeelDrag.startCursorX),
+                  y: shelfPeelDrag.startNodeY + (cursorPosRef.current.y - shelfPeelDrag.startCursorY),
+                }
+              : null;
+          const res = stepShelfPeeledTail(
+            tail,
+            strip.width,
+            otherBoundaryOffset,
+            dt,
+            target,
+            grabNodeIdx
+          );
+          if (res.peeledMore && now - lastDragSparkleRef.current > 95) {
+            lastDragSparkleRef.current = now;
+            looseSparklesRef.current = looseSparklesRef.current.concat(
+              createSparkles(
+                strip.lastLedgeLeft + tail.anchorOffset,
+                strip.lastLedgeTop,
+                1,
+                end === 'left' ? 35 : -35
+              )
+            );
+            surfaceTransitioned = true;
+          }
+          if (res.detachedNow) {
+            detachShelfStripToCarried(strip, cursorPosRef.current.x, cursorPosRef.current.y);
+            detachedStrip = true;
+            break;
+          } else if (tail.active || isPeelingThis) {
+            shelfAnimating = true;
+          }
+        }
+        if (!detachedStrip && shelfStripsRef.current[sIdx] === strip) {
+          strip.gluedLeft = strip.spreading
+            ? strip.gluedLeft
+            : strip.leftTail && !strip.leftTail.detached
+              ? strip.leftTail.anchorOffset
+              : 0;
+          strip.gluedRight = strip.spreading
+            ? strip.gluedRight
+            : strip.rightTail && !strip.rightTail.detached
+              ? strip.rightTail.anchorOffset
+              : strip.width;
+        }
+      }
+
       if (removedAnyPiece || surfaceTransitioned) {
+        syncOverlayVisibility();
+      }
+
+      let hasActiveTailNow = Boolean(
+        peelDragRef.current || shelfPeelDragRef.current || shelfDragRef.current
+      );
+      if (!hasActiveTailNow) {
+        for (const side of ['left', 'right'] as const) {
+          const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
+          for (const end of ['upper', 'lower'] as const) {
+            const tail = tails[end];
+            if (tail && !tail.detached && tail.active) {
+              hasActiveTailNow = true;
+              break;
+            }
+          }
+          if (hasActiveTailNow) break;
+        }
+      }
+      if (!hasActiveTailNow) {
+        for (let sIdx = 0; sIdx < shelfStripsRef.current.length; sIdx++) {
+          const s = shelfStripsRef.current[sIdx];
+          if (
+            s.spreading ||
+            isChainActive(s.chain) ||
+            (s.leftTail && !s.leftTail.detached && s.leftTail.active) ||
+            (s.rightTail && !s.rightTail.detached && s.rightTail.active)
+          ) {
+            hasActiveTailNow = true;
+            break;
+          }
+        }
+      }
+      if (activeTailVisibilityRef.current !== hasActiveTailNow) {
+        activeTailVisibilityRef.current = hasActiveTailNow;
         syncOverlayVisibility();
       }
 
@@ -1867,6 +2637,45 @@ export function PortalTinsel() {
                 14
               );
             }
+          }
+        }
+      }
+
+      for (let sIdx = 0; sIdx < shelfStripsRef.current.length; sIdx++) {
+        const strip = shelfStripsRef.current[sIdx];
+        const ledge = ledgeRectsRef.current.get(strip.ledgeId);
+        if (!ledge) continue;
+        if (isChainActive(strip.chain)) {
+          for (let k = 1; k < strip.chain.nodes.length - 1; k += 2) {
+            const nd = strip.chain.nodes[k];
+            if (nd.y < strip.gluedLeft || nd.y > strip.gluedRight) continue;
+            const vy = Math.max(-900, Math.min(900, nd.vx));
+            if (Math.abs(vy) >= 18) {
+              motionPoints.push({
+                x: ledge.left + nd.y,
+                y: ledge.top + nd.dx,
+                vx: 0,
+                vy,
+                duster: true,
+              });
+            }
+          }
+        }
+        for (const end of ['left', 'right'] as const) {
+          const tail = end === 'left' ? strip.leftTail : strip.rightTail;
+          if (!tail || tail.detached || tail.nodes.length < 2) continue;
+          const isPeelingThis =
+            shelfPeelDrag?.ledgeId === strip.ledgeId && shelfPeelDrag?.end === end;
+          if (!tail.active && !isPeelingThis) continue;
+          for (let idx = 1; idx < tail.nodes.length; idx++) {
+            const nd = tail.nodes[idx];
+            pushSampledNode(
+              ledge.left + nd.x,
+              ledge.top + nd.y,
+              ledge.left + nd.px,
+              ledge.top + nd.py,
+              14
+            );
           }
         }
       }
@@ -1943,9 +2752,12 @@ export function PortalTinsel() {
       const stillRunning =
         drag !== null ||
         peelDrag !== null ||
+        shelfDrag !== null ||
+        shelfPeelDrag !== null ||
         leftActive ||
         rightActive ||
         tailsActive ||
+        shelfAnimating ||
         leftBowFlying ||
         rightBowFlying ||
         anyLooseAnimating ||
@@ -1966,17 +2778,43 @@ export function PortalTinsel() {
         rafRef.current = null;
         lastFrameTimeRef.current = 0;
         renderFrame(false);
+
+        let minRootRemainingSec = Infinity;
+        for (let i = 0; i < pieces.length; i++) {
+          const p = pieces[i];
+          if (
+            !p.fadingOut &&
+            p.phase === 'resting' &&
+            p.restingSurface === 'ledge' &&
+            p.restingLedgeId &&
+            !shelfStripsRef.current.some((s) => s.ledgeId === p.restingLedgeId)
+          ) {
+            const rem = Math.max(0, TINSEL_SHELF_ROOT_SECONDS - p.restAgeSeconds);
+            if (rem < minRootRemainingSec) minRootRemainingSec = rem;
+          }
+        }
+        idleSleepStartedAtRef.current = now;
+        if (minRootRemainingSec < Infinity) {
+          shelfRootTimerRef.current = window.setTimeout(() => {
+            shelfRootTimerRef.current = null;
+            ensureAnimating();
+          }, Math.max(20, Math.ceil(minRootRemainingSec * 1000)));
+        }
       }
     },
     [
       detachPeeledEnd,
+      detachShelfStripToCarried,
       ensureAnimating,
       getCarriedPiece,
       getGeometry,
+      persistCurrentState,
       readLedgesAndSyncRestingPieces,
       renderFrame,
       scheduleRegrow,
       spawnSparklesAt,
+      syncBowTransforms,
+      syncCoveredLedges,
       syncOverlayVisibility,
       triggerTearOff,
     ]
@@ -2202,6 +3040,7 @@ export function PortalTinsel() {
       fallbackTimersRef.current.clear();
       if (regrowTimersRef.current.left !== null) window.clearTimeout(regrowTimersRef.current.left);
       if (regrowTimersRef.current.right !== null) window.clearTimeout(regrowTimersRef.current.right);
+      if (shelfRootTimerRef.current !== null) window.clearTimeout(shelfRootTimerRef.current);
     };
   }, [ensureAnimating, restoreAllTinsel, scheduleRegrow]);
 
@@ -2220,6 +3059,7 @@ export function PortalTinsel() {
     };
     const onLayoutSync = () => {
       const { wokeAny } = readLedgesAndSyncRestingPieces();
+      syncOverlayVisibility();
       const geom = getGeometry();
       if (geom) {
         if (hasShelfOverlay) drawShelfCanvas(geom);
@@ -2255,6 +3095,7 @@ export function PortalTinsel() {
     hasFixedOverlay,
     hasShelfOverlay,
     readLedgesAndSyncRestingPieces,
+    syncOverlayVisibility,
   ]);
 
   // Global pointer tracking: drag, peel, sway tails, tear-off on 3s shake, click/Esc/release to drop
@@ -2290,6 +3131,41 @@ export function PortalTinsel() {
         syncOverlayVisibility();
         ensureAnimating();
       }
+      if (shelfPeelDragRef.current) {
+        const finishedShelfPeel = shelfPeelDragRef.current;
+        shelfPeelDragRef.current = null;
+        document.body.style.cursor = '';
+        const strip = shelfStripsRef.current.find((s) => s.ledgeId === finishedShelfPeel.ledgeId);
+        if (strip) {
+          const tail = finishedShelfPeel.end === 'left' ? strip.leftTail : strip.rightTail;
+          if (tail && !tail.detached && tail.peeledLength < 2) {
+            if (finishedShelfPeel.end === 'left') {
+              strip.leftTail = null;
+              strip.gluedLeft = 0;
+            } else {
+              strip.rightTail = null;
+              strip.gluedRight = strip.width;
+            }
+          }
+        }
+        syncOverlayVisibility();
+        ensureAnimating();
+      }
+      if (shelfDragRef.current) {
+        const currentShelfDrag = shelfDragRef.current;
+        shelfDragRef.current = null;
+        document.body.style.cursor = '';
+        const ledge = ledgeRectsRef.current.get(currentShelfDrag.ledgeId);
+        if (withBurst && ledge) {
+          const pullAbs = Math.abs(currentShelfDrag.rawDy);
+          const count = pullAbs > 55 ? 7 : pullAbs > 24 ? 4 : 2;
+          looseSparklesRef.current = looseSparklesRef.current.concat(
+            createSparkles(ledge.left + currentShelfDrag.x, ledge.top, count, 0)
+          );
+        }
+        syncOverlayVisibility();
+        ensureAnimating();
+      }
       const current = dragRef.current;
       if (!current) return;
       dragRef.current = null;
@@ -2317,10 +3193,12 @@ export function PortalTinsel() {
         dropCarriedPiece();
         return;
       }
-      if (carried || peelDragRef.current || dragRef.current) return;
+      if (carried || peelDragRef.current || dragRef.current || shelfDragRef.current || shelfPeelDragRef.current) {
+        return;
+      }
 
       // Priority 1: pick up already-dropped (resting or falling) tinsel piece to move it around
-      if (loosePiecesRef.current.length > 0) {
+      if (loosePiecesRef.current.length > 0 || shelfStripsRef.current.length > 0) {
         readLedgesAndSyncRestingPieces();
       }
       const looseHit = findLoosePieceHit(loosePiecesRef.current, e.clientX, e.clientY);
@@ -2354,7 +3232,7 @@ export function PortalTinsel() {
         return;
       }
 
-      // Priority 2: grab a swinging peeled tail at its exact touched node even far outside the hit strip
+      // Priority 2: grab a swinging peeled tail on portal sides at its exact touched node
       const geom = getGeometry();
       if (!geom) return;
       for (const side of ['left', 'right'] as const) {
@@ -2368,6 +3246,86 @@ export function PortalTinsel() {
             return;
           }
         }
+      }
+
+      // Priority 3: grab a dangling peeled tail on an anchored horizontal shelf strip
+      for (let sIdx = 0; sIdx < shelfStripsRef.current.length; sIdx++) {
+        const strip = shelfStripsRef.current[sIdx];
+        const ledge = ledgeRectsRef.current.get(strip.ledgeId);
+        if (!ledge) continue;
+        const hit = findShelfPeelHit(strip, ledge, e.clientX, e.clientY);
+        if (hit) {
+          const tail = hit.end === 'left' ? strip.leftTail : strip.rightTail;
+          if (tail && tail.peeledLength > 4) {
+            if (e.pointerType === 'mouse') e.preventDefault();
+            startShelfPeelDrag(strip, hit.end, e, hit.nodeIdx);
+            return;
+          }
+        }
+      }
+
+      // Priority 4: horizontal shelf tinsel (peel from left/right edge, or pull center flexibly without tearing)
+      const shelfHit = findShelfStripHit(e.clientX, e.clientY, e.target);
+      if (shelfHit) {
+        const { strip, ledge, localX } = shelfHit;
+        if (e.pointerType === 'mouse') e.preventDefault();
+        if (!strip.spreading) {
+          const distLeft = Math.abs(localX - strip.gluedLeft);
+          const distRight = Math.abs(localX - strip.gluedRight);
+          const nearLeft = distLeft <= TINSEL_SHELF_PEEL_EDGE_HIT_PX;
+          const nearRight = distRight <= TINSEL_SHELF_PEEL_EDGE_HIT_PX;
+          const hasLeftTail = Boolean(
+            strip.leftTail && !strip.leftTail.detached && strip.leftTail.peeledLength > 1
+          );
+          const hasRightTail = Boolean(
+            strip.rightTail && !strip.rightTail.detached && strip.rightTail.peeledLength > 1
+          );
+
+          if (nearLeft || nearRight) {
+            let chosenEnd: ShelfTinselEnd;
+            if (nearLeft && !nearRight) chosenEnd = 'left';
+            else if (nearRight && !nearLeft) chosenEnd = 'right';
+            else chosenEnd = distLeft <= distRight ? 'left' : 'right';
+
+            if (chosenEnd === 'left') {
+              if (!strip.leftTail) {
+                strip.leftTail = createShelfPeeledTail('left', strip.width, strip.gluedLeft);
+              }
+            } else if (!strip.rightTail) {
+              strip.rightTail = createShelfPeeledTail('right', strip.width, strip.gluedRight);
+            }
+            startShelfPeelDrag(strip, chosenEnd, e, 0);
+            return;
+          }
+          if (hasLeftTail && !hasRightTail && distLeft <= TINSEL_SHELF_PEEL_EDGE_HIT_PX * 1.5) {
+            startShelfPeelDrag(strip, 'left', e, 0);
+            return;
+          }
+          if (hasRightTail && !hasLeftTail && distRight <= TINSEL_SHELF_PEEL_EDGE_HIT_PX * 1.5) {
+            startShelfPeelDrag(strip, 'right', e, 0);
+            return;
+          }
+        }
+
+        const clampedX = Math.max(12, Math.min(strip.width - 12, localX));
+        cursorPosRef.current = { x: e.clientX, y: e.clientY };
+        shelfDragRef.current = {
+          ledgeId: strip.ledgeId,
+          x: clampedX,
+          rawDy: 0,
+          startCursorX: e.clientX,
+          startCursorY: e.clientY,
+          hasStretched: false,
+        };
+        if (e.pointerType === 'mouse') {
+          document.body.style.cursor = 'grabbing';
+        }
+        looseSparklesRef.current = looseSparklesRef.current.concat(
+          createSparkles(ledge.left + clampedX, ledge.top, 2, 0)
+        );
+        syncOverlayVisibility();
+        ensureAnimating();
+        return;
       }
     };
 
@@ -2383,7 +3341,45 @@ export function PortalTinsel() {
       const geom = getGeometry();
       if (!geom) return;
 
-      if (peelDragRef.current) {
+      if (peelDragRef.current || shelfPeelDragRef.current) {
+        ensureAnimating();
+        return;
+      }
+
+      const shelfDrag = shelfDragRef.current;
+      if (shelfDrag) {
+        const strip = shelfStripsRef.current.find((s) => s.ledgeId === shelfDrag.ledgeId);
+        const ledge = strip ? ledgeRectsRef.current.get(strip.ledgeId) : undefined;
+        if (strip && ledge) {
+          const clampedX = Math.max(12, Math.min(strip.width - 12, e.clientX - ledge.left));
+          shelfDrag.x = clampedX;
+          const moveDist = Math.hypot(
+            e.clientX - shelfDrag.startCursorX,
+            e.clientY - shelfDrag.startCursorY
+          );
+          if (!shelfDrag.hasStretched) {
+            if (moveDist < TINSEL_DRAG_ACTIVATE_PX) {
+              shelfDrag.rawDy = 0;
+              ensureAnimating();
+              return;
+            }
+            shelfDrag.hasStretched = true;
+          }
+          const rawDy = e.clientY - ledge.top;
+          const deltaDy = Math.abs(rawDy - shelfDrag.rawDy);
+          shelfDrag.rawDy = rawDy;
+          if (deltaDy > 10 && now - lastDragSparkleRef.current > 110) {
+            lastDragSparkleRef.current = now;
+            looseSparklesRef.current = looseSparklesRef.current.concat(
+              createSparkles(
+                ledge.left + clampedX,
+                ledge.top + Math.max(-14, Math.min(14, rawDy * 0.2)),
+                1,
+                0
+              )
+            );
+          }
+        }
         ensureAnimating();
         return;
       }
@@ -2431,7 +3427,7 @@ export function PortalTinsel() {
         return;
       }
 
-      // Show grab cursor whenever hovering over a resting/falling loose piece or dangling peeled tail
+      // Show grab cursor whenever hovering over a resting/falling loose piece, shelf strip, or dangling peeled tail
       if (e.pointerType === 'mouse') {
         const overLoose =
           loosePiecesRef.current.length > 0 &&
@@ -2439,14 +3435,26 @@ export function PortalTinsel() {
         const overTail =
           !overLoose &&
           hasVisibleDanglingTail() &&
-          (['left', 'right'] as const).some((side) => {
+          ((['left', 'right'] as const).some((side) => {
             const hit = findPeelHit(side, e.clientX, e.clientY, geom);
             if (!hit) return false;
             const tails = side === 'left' ? leftTailsRef.current : rightTailsRef.current;
             const tail = tails[hit.end];
             return Boolean(tail && tail.peeledLength > 4);
-          });
-        const shouldGrab = overLoose || overTail;
+          }) ||
+            shelfStripsRef.current.some((strip) => {
+              const ledge = ledgeRectsRef.current.get(strip.ledgeId);
+              if (!ledge) return false;
+              const hit = findShelfPeelHit(strip, ledge, e.clientX, e.clientY);
+              if (!hit) return false;
+              const tail = hit.end === 'left' ? strip.leftTail : strip.rightTail;
+              return Boolean(tail && tail.peeledLength > 4);
+            }));
+        const overShelfStrip =
+          !overLoose &&
+          !overTail &&
+          findShelfStripHit(e.clientX, e.clientY, e.target) !== null;
+        const shouldGrab = overLoose || overTail || overShelfStrip;
         if (shouldGrab && document.body.style.cursor !== 'grab') {
           document.body.style.cursor = 'grab';
         } else if (!shouldGrab && document.body.style.cursor === 'grab') {
@@ -2467,6 +3475,32 @@ export function PortalTinsel() {
       if (dtSec > 0.12) return;
 
       const vx = (e.clientX - prev.x) / dtSec;
+      const vy = (e.clientY - prev.y) / dtSec;
+
+      if (Math.abs(vy) >= 95 && shelfStripsRef.current.length > 0) {
+        for (let sIdx = 0; sIdx < shelfStripsRef.current.length; sIdx++) {
+          const strip = shelfStripsRef.current[sIdx];
+          const ledge = ledgeRectsRef.current.get(strip.ledgeId);
+          if (!ledge) continue;
+          const localX = e.clientX - ledge.left;
+          if (localX < strip.gluedLeft - 10 || localX > strip.gluedRight + 10) continue;
+          const lastAt = lastShelfPluckRef.current.get(strip.ledgeId) ?? 0;
+          if (now - lastAt <= 190) continue;
+          if (!didSegmentCrossStrip(prev.y, e.clientY, ledge.top, 16)) continue;
+          lastShelfPluckRef.current.set(strip.ledgeId, now);
+          const clampedX = Math.max(12, Math.min(strip.width - 12, localX));
+          applyPluckImpulse(strip.chain, clampedX, vy * TINSEL_PLUCK_VELOCITY_FACTOR, 68);
+          if (strip.leftTail && !strip.leftTail.detached && strip.leftTail.peeledLength > 4) {
+            applyShelfTailImpulse(strip.leftTail, clampedX, vx * 0.45, vy * 0.55);
+          }
+          if (strip.rightTail && !strip.rightTail.detached && strip.rightTail.peeledLength > 4) {
+            applyShelfTailImpulse(strip.rightTail, clampedX, vx * 0.45, vy * 0.55);
+          }
+          syncOverlayVisibility();
+          ensureAnimating();
+        }
+      }
+
       if (Math.abs(vx) < 95) return;
 
       const hitHalf = 18 * geom.scaleX;
@@ -2575,13 +3609,17 @@ export function PortalTinsel() {
     dropCarriedPiece,
     ensureAnimating,
     findPeelHit,
+    findShelfPeelHit,
+    findShelfStripHit,
     getCarriedPiece,
     getGeometry,
     getGluedRanges,
+    hasVisibleDanglingTail,
     persistCurrentState,
     readLedgesAndSyncRestingPieces,
     spawnSparklesAt,
     startPeelDrag,
+    startShelfPeelDrag,
     syncOverlayVisibility,
     triggerTearOff,
   ]);
@@ -2615,11 +3653,19 @@ export function PortalTinsel() {
   // Synchronously paint shelf/fixed overlay canvases right on mount before browser paint (zero 1-frame flicker on surface transition)
   useLayoutEffect(() => {
     if (!hasShelfOverlay && !hasFixedOverlay) return;
+    readLedgesAndSyncRestingPieces();
     const geom = getGeometry();
     if (!geom) return;
     if (hasShelfOverlay) drawShelfCanvas(geom);
     if (hasFixedOverlay) drawOverlayCanvas(geom);
-  }, [drawOverlayCanvas, drawShelfCanvas, getGeometry, hasFixedOverlay, hasShelfOverlay]);
+  }, [
+    drawOverlayCanvas,
+    drawShelfCanvas,
+    getGeometry,
+    hasFixedOverlay,
+    hasShelfOverlay,
+    readLedgesAndSyncRestingPieces,
+  ]);
 
   return (
     <>

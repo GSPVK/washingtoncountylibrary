@@ -25,11 +25,14 @@ import {
 } from '../engine/shovelerDialogue';
 import {
   emitTinselCleaned,
+  getTinselCoveredLedgeIds,
   getTinselMotionPoints,
   TINSEL_DROPPED_EVENT,
   TINSEL_PICKED_UP_EVENT,
+  TINSEL_SHELF_SNOW_CLEAR_EVENT,
   type TinselDroppedDetail,
   type TinselPickedUpDetail,
+  type TinselShelfSnowClearDetail,
 } from '../engine/tinselEvents';
 import { optionalAssets } from '../utils/optionalAssets';
 
@@ -485,6 +488,10 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
           ledges.push(existing);
         } else {
           const seeded = buildSeededDrift(desiredBins, maxHeight, idx * 2.17 + 0.8);
+          const ledgeId = el.dataset.snowLedge || '';
+          if (ledgeId && getTinselCoveredLedgeIds().has(ledgeId)) {
+            seeded.heights.fill(0);
+          }
           const created: LedgeDrift = {
             el,
             rect,
@@ -994,6 +1001,9 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
       if (!detail || typeof detail.id !== 'string' || typeof detail.x !== 'number') return;
       if (prefersReducedMotion) {
         clearReducedMotionTimer(detail.id);
+        if (detail.surface === 'ledge') {
+          return;
+        }
         const timerId = window.setTimeout(() => {
           reducedMotionCleanupTimers.delete(detail.id);
           emitTinselCleaned({ id: detail.id, side: detail.side });
@@ -1741,9 +1751,50 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
       }
     };
 
+    const handleShelfSnowClear = (event: Event) => {
+      const detail = (event as CustomEvent<TinselShelfSnowClearDetail>).detail;
+      if (!detail?.ledgeId) return;
+      for (const ledge of ledges) {
+        if (ledge.el.dataset.snowLedge !== detail.ledgeId) continue;
+        const r = ledge.rect;
+        const hs = ledge.heights;
+        let clearedAny = 0;
+        for (let i = 0; i < hs.length; i++) {
+          if (hs[i] > 0.25) {
+            clearedAny += hs[i];
+          }
+          hs[i] = 0;
+        }
+        ledge.cooldown = 4.5;
+        if (clearedAny > 0.5 && !prefersReducedMotion && bursts.length < 360) {
+          const spawnCount = Math.min(24, Math.max(6, Math.round(clearedAny * 0.25)));
+          for (let p = 0; p < spawnCount; p++) {
+            if (bursts.length >= 400) break;
+            const px = r.left + Math.random() * Math.max(20, r.width);
+            bursts.push({
+              x: px,
+              y: r.top - 1 - Math.random() * 4,
+              vx: (Math.random() - 0.5) * 145,
+              vy: -28 - Math.random() * 72,
+              char: SNOW_CHARS[p % SNOW_CHARS.length],
+              fontSize: 8.5 + Math.random() * 3.5,
+              alpha: 0.72 + Math.random() * 0.28,
+              life: 0,
+              maxLife: 1,
+              wobble: Math.random() * Math.PI * 2,
+            });
+          }
+        }
+      }
+      if (prefersReducedMotion && !pausedRef.current) {
+        redrawShelfDrifts();
+      }
+    };
+
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('resize', handleResize);
+    window.addEventListener(TINSEL_SHELF_SNOW_CLEAR_EVENT, handleShelfSnowClear);
 
     // Watch for view/tab switches adding or removing [data-snow-ledge] elements
     let syncTimer: number | null = null;
@@ -1878,6 +1929,7 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
         window.removeEventListener('resize', handleResize);
         window.removeEventListener(TINSEL_DROPPED_EVENT, handleTinselDropped);
         window.removeEventListener(TINSEL_PICKED_UP_EVENT, handleTinselPickedUp);
+        window.removeEventListener(TINSEL_SHELF_SNOW_CLEAR_EVENT, handleShelfSnowClear);
         for (const timerId of reducedMotionCleanupTimers.values()) {
           window.clearTimeout(timerId);
         }
@@ -2057,14 +2109,25 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
       // 2. Fixed foreground layer: ambient wisps + brush-off burst particles
       fgCtx.clearRect(0, 0, width, height);
 
-      // Slowly regrow shelf snowdrifts after being brushed off
+      // Slowly regrow shelf snowdrifts after being brushed off (unless covered by shelf tinsel)
+      const coveredLedges = getTinselCoveredLedgeIds();
       let totalSnow = 0;
       for (const ledge of ledges) {
+        const ledgeId = ledge.el.dataset.snowLedge || '';
+        const hs = ledge.heights;
+        if (ledgeId && coveredLedges.has(ledgeId)) {
+          ledge.cooldown = Math.max(ledge.cooldown, 1.5);
+          for (let i = 0; i < hs.length; i++) {
+            if (hs[i] > 0) {
+              hs[i] = Math.max(0, hs[i] - 18 * dt);
+            }
+          }
+          continue;
+        }
         if (ledge.cooldown > 0) {
           ledge.cooldown = Math.max(0, ledge.cooldown - dt);
         }
         const growRate = ledge.cooldown > 0 ? 0.06 : 0.42;
-        const hs = ledge.heights;
         for (let i = 0; i < hs.length; i++) {
           const target = ledge.targets[i];
           if (hs[i] < target) {
@@ -2144,6 +2207,7 @@ export function SnowfallOverlay({ active, paused = false }: SnowfallOverlayProps
       window.removeEventListener('resize', handleResize);
       window.removeEventListener(TINSEL_DROPPED_EVENT, handleTinselDropped);
       window.removeEventListener(TINSEL_PICKED_UP_EVENT, handleTinselPickedUp);
+      window.removeEventListener(TINSEL_SHELF_SNOW_CLEAR_EVENT, handleShelfSnowClear);
       leftImgEl?.removeEventListener('click', handleLeftShovelerClick);
       rightImgEl?.removeEventListener('click', handleRightShovelerClick);
       mutationObserver.disconnect();
